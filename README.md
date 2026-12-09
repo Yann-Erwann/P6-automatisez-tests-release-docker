@@ -1,0 +1,76 @@
+# P6 · Industrialiser deux applications avec Docker et une CI/CD commune
+
+Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications indépendamment et réutiliser la même chaîne de tests, de construction d’images et de release. L’équipe dispose des deux starters et de leurs tests. Le premier jalon est d’obtenir un build, un rapport JUnit et une réponse de chaque application sur le poste de développement.
+
+| Application | Frontière d’exécution | Cible sous Docker |
+| --- | --- | --- |
+| [Olympic Participation Tracker](front/README.md) | Angular charge `assets/mock/olympic.json` avec le site. Il peut démarrer seul. | Nginx sert les fichiers compilés sur `http://localhost`. |
+| [Workshop Organizer Web API](back/README.md) | Spring Boot gère les ateliers et les notions. La lecture d’un atelier passe par PostgreSQL. | Un second Compose démarre l’API sur `http://localhost:8080` après la mise à disposition de sa base. |
+
+## État et choix à trancher
+
+Avec `SPRING_DATASOURCE_PASSWORD` renseignée dans l’environnement, la validation `docker compose -f back/docker-compose.yml config --quiet` a réussi. Le Compose utilise ce même mot de passe pour l’API et pour PostgreSQL. Le Compose Java décrit deux services, `app` et `db`, et référence les images `workshop-organizer` et `postgres:13`. L’image applicative doit être construite au préalable. Les deux Dockerfiles, le Compose Angular, le volume PostgreSQL et l’ordonnancement par contrôle de santé restent à livrer. En copie isolée, le build Angular a produit le site et ses 5 tests ont réussi. Gradle a produit le WAR et les 2 tests de services Java ont réussi. Le démarrage des deux environnements Compose et la persistance des ateliers restent à vérifier. [Compose du starter](back/docker-compose.yml)
+
+Le choix de la CI dépend de deux accès concrets. Le job doit pouvoir publier les images et les releases, et l’évaluateur doit pouvoir les consulter pour les deux projets. GitHub Actions avec GitHub Container Registry (GHCR) et GitLab CI avec le registre GitLab sont admis. Le déclencheur de release reste aussi à choisir. [Registre des décisions](adr/README.md)
+
+## Prendre en main les starters
+
+### 1. Tester Angular dans une copie de travail
+
+Le verrou npm fixe Angular et sa CLI à **20.3.7**. Le README Angular cite encore Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^20.19.0 || ^22.12.0 || >=24.0.0`. L’exemple utilise la version 20.20.2 disponible via `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
+
+Depuis la racine, travailler dans une copie hors du dépôt pour que l’installation, les tests et le build puissent écrire leurs fichiers. Le frontend fourni et son jeu de données sont protégés.
+
+```bash
+(
+  set -e
+  copie_front=$(mktemp -d /tmp/p6-olympic.XXXXXXXX)
+  cp -R front/. "$copie_front"
+  cd "$copie_front"
+  pwd
+  mise exec node@20.20.2 -- npm ci
+  mise exec node@20.20.2 -- npm test
+  mise exec node@20.20.2 -- npm run build
+  find dist/olympic-games-starter -name index.html
+  mise exec node@20.20.2 -- npm start
+)
+```
+
+Ouvrir `http://localhost:4200` et vérifier que la page affiche les cinq pays du JSON. Karma est configuré pour écrire ses rapports sous `reports/`. Le dossier contenant l’`index.html` compilé est celui dont le contenu devra être servi dans `/app` par Nginx. [Données fournies](front/src/assets/mock/olympic.json) · [Configuration du build](front/angular.json) · [Configuration Nginx](front/nginx/nginx.conf)
+
+### 2. Tester Spring Boot, puis vérifier sa connexion à PostgreSQL
+
+Le projet utilise un JDK 21, Spring Boot 3.2.4 et le wrapper Gradle 8.7. Gradle génère les interfaces Java à partir d’OpenAPI avant la compilation. Depuis la racine dans un deuxième terminal, lancer les tests puis produire le WAR. Les rapports JUnit sont attendus sous `back/build/test-results/test/` et le WAR sous `back/build/libs/`. [Build Gradle](back/build.gradle) · [Wrapper](back/gradle/wrapper/gradle-wrapper.properties)
+
+```bash
+cd back
+mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew test bootWar
+```
+
+Les tests de services simulent les repositories. Pour vérifier le trajet HTTP jusqu’à la base, lancer ensuite l’API avec un PostgreSQL de recette. Dans le Compose fourni, l’adresse `db:5432` est interne au réseau des conteneurs. Pour un `bootRun` sur l’hôte, cet exemple démarre une instance temporaire du même PostgreSQL 13 sur le port local 15432, avec son propre stockage. Depuis le même terminal dans `back/`, choisir un mot de passe pour cet essai.
+
+```bash
+read -rs -p 'Mot de passe PostgreSQL de recette : ' SPRING_DATASOURCE_PASSWORD
+printf '\n'
+export SPRING_DATASOURCE_PASSWORD
+db_recette=$(POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" docker run --detach --rm \
+  --publish 127.0.0.1:15432:5432 --env POSTGRES_DB=workshopsdb \
+  --env POSTGRES_USER=workshops_user --env POSTGRES_PASSWORD postgres:13)
+docker exec "$db_recette" pg_isready -h 127.0.0.1 -U workshops_user -d workshopsdb
+```
+
+Relancer `pg_isready` jusqu’à lire `accepting connections`, puis démarrer l’API. Pour utiliser une base de recette existante, fournir son URL, son utilisateur et son mot de passe via `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` et `SPRING_DATASOURCE_PASSWORD`. [Configuration de la connexion](back/src/main/resources/application.properties)
+
+```bash
+SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/workshopsdb \
+  SPRING_DATASOURCE_USERNAME=workshops_user \
+  mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew bootRun
+```
+
+Dans un autre terminal, `curl -i http://localhost:8080/api/workshops` doit renvoyer **HTTP 200** et un tableau JSON, éventuellement vide. Après l’essai sur la base temporaire, interrompre `bootRun` avec Ctrl+C, arrêter son conteneur avec `docker stop "$db_recette"` et exécuter `unset SPRING_DATASOURCE_PASSWORD` dans le terminal d’origine. [Contrat de l’API](back/src/main/resources/specs/openapi.yaml)
+
+## Passer du poste local à la livraison
+
+Après la recette des deux environnements Compose, le lanceur commun doit produire les rapports JUnit XML sous `test-results/`. Pour chaque application, le pipeline doit relier le rapport au commit testé, publier l’image avec une référence identifiant branche et SHA, puis utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
+
+Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)
