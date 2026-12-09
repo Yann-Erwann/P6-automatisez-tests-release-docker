@@ -11,7 +11,7 @@ Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications ind�
 
 Les cinq tests Angular et les deux tests de services Java ont réussi en copie isolée. Les deux images ont ensuite été construites et démarrées. Dans Chromium, Nginx a servi les cinq pays du JSON fourni. Un atelier créé depuis l’API conteneurisée a été relu par HTTP et directement dans PostgreSQL 13.23. Les commandes de construction figurent [ci-dessous](#construire-les-deux-images).
 
-Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
+Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans ont relevé des alertes critiques dans l’image Java et dans l’utilitaire `gosu` de l’image PostgreSQL. Leur traitement reste ouvert avant publication. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
 Le choix de la CI dépend de deux accès concrets. Le job doit pouvoir publier les images et les releases, et l’évaluateur doit pouvoir les consulter pour les deux projets. GitHub Actions avec GitHub Container Registry (GHCR) et GitLab CI avec le registre GitLab sont admis. Le déclencheur de release reste aussi à choisir. [Registre des décisions](adr/README.md)
 
@@ -174,6 +174,34 @@ docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
 ```
 
 Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Pour utiliser cette image avec le Compose historique du starter, lui ajouter le tag attendu avec `docker tag workshop-organizer:0.2.4 workshop-organizer:latest`. [Dockerfile Java](docker/workshop/Dockerfile) · [Compose du starter](back/docker-compose.yml)
+
+### Inventorier et scanner les images
+
+Depuis la racine, avec Docker et Trivy, exporter la plateforme utilisée en recette. Le premier scan télécharge le catalogue de vulnérabilités et, pour le WAR, l’index Java. Lors de cette recette, les bases occupaient à elles seules 3,4 Gio. Choisir un répertoire temporaire assez grand via `TMPDIR` avant d’exécuter les commandes.
+
+```bash
+(
+  set -eu
+  rapports=$(mktemp -d)
+  printf 'Rapports de sécurité dans %s\n' "$rapports"
+  for image in olympic-games:0.1.3 workshop-organizer:0.2.4; do
+    app=${image%:*}
+    docker image save --platform linux/amd64 -o "$rapports/$app.tar" "$image"
+    trivy image --cache-dir "$rapports/cache" --disable-telemetry --offline-scan \
+      --input "$rapports/$app.tar" --scanners vuln --list-all-pkgs \
+      --format json --output "$rapports/$app.trivy.json"
+    trivy convert --format cyclonedx --output "$rapports/$app.cdx.json" \
+      "$rapports/$app.trivy.json"
+  done
+  mkdir "$rapports/npm"
+  cp front/package.json front/package-lock.json "$rapports/npm/"
+  trivy fs --cache-dir "$rapports/cache" --disable-telemetry --offline-scan \
+    --scanners vuln --include-dev-deps --format json \
+    --output "$rapports/angular-verrou.trivy.json" "$rapports/npm"
+)
+```
+
+Le rapport du verrou npm couvre également les outils de développement. Pour identifier les paquets envoyés au navigateur, relancer `npm run build -- --stats-json` en copie isolée, relever les modules qui contribuent aux fichiers JavaScript et comparer les empreintes des fichiers avec celles de l’image. Pour Java, rapprocher les chemins du rapport avec les JAR de `WEB-INF/lib` dans le WAR servi. Conserver l’empreinte de l’image, la version de Trivy et la date de ses bases avec les résultats. [Formats SBOM pris en charge par Trivy](https://trivy.dev/docs/latest/supply-chain/sbom/)
 
 ### Tests et release
 
