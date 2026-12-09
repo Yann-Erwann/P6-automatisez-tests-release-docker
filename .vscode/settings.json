@@ -1,3 +1,9 @@
 {
-    "java.compile.nullAnalysis.mode": "automatic"
+    "java.compile.nullAnalysis.mode": "automatic",
+    "files.readonlyInclude": {
+        "front": true,
+        "front/**": true,
+        "back": true,
+        "back/**": true
+    }
 }

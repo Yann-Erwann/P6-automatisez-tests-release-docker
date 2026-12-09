@@ -8,10 +8,28 @@ Ces conventions n’imposent aucun hook ni réécriture de l’historique.
 
 ## Périmètre et exigences
 
-Le frontend fourni dans `front/`, son lockfile et le jeu de données
-`front/src/assets/mock/olympic.json` sont protégés. Demander une autorisation
-explicite avant de les modifier ou de transformer les données servies.
-Effectuer les builds et les tests Angular dans une copie isolée hors du dépôt.
+Les deux starters du projet, `front/` (Angular) et `back/` (Spring Boot), sont
+en lecture seule. Cette règle couvre l’arborescence entière, y compris les
+tests, les données olympiques, les manifestes, les fichiers Docker ou Compose
+fournis et la documentation. Toute création, modification, suppression ou
+déplacement dans ces dossiers exige une autorisation explicite. La même
+protection couvre les transformations du jeu de données servi.
+
+Placer les livrables d’industrialisation en dehors des deux dossiers. Exécuter
+npm, Gradle et la préparation des versions sur des copies isolées hors du dépôt
+ou dans l’image en construction. Monter les sources originales en lecture
+seule si un conteneur doit les lire.
+
+Depuis la racine, vérifier avant un commit que l’index correspond à la révision
+de référence des starters et que la copie de travail est propre sur ces chemins.
+Les caches ignorés par Git échappent à ce contrôle, d’où les builds en copie.
+
+```bash
+git diff --cached --exit-code 9512b8b -- front/ back/ &&
+git diff --exit-code -- front/ back/ &&
+ajouts=$(git ls-files --others --exclude-standard -- front/ back/) &&
+test -z "$ajouts"
+```
 
 Conserver les données, volumes et fichiers d’environnement existants. Le seul
 nouveau script prévu par la mission est le lanceur de tests commun aux deux
