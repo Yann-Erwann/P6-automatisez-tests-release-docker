@@ -9,11 +9,15 @@ Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications ind�
 
 ## État et choix à trancher
 
-Olympic sert les cinq pays du JSON avec Nginx. [Compose Olympic](docker/olympic/docker-compose.yml)
+Les cinq tests Angular et les deux tests de services Java ont réussi en copie isolée. Les deux images ont ensuite été construites et démarrées. Dans Chromium, Nginx a servi les cinq pays du JSON fourni. Un atelier créé depuis l’API conteneurisée a été relu par HTTP et directement dans PostgreSQL 13.23. Les commandes de construction figurent [ci-dessous](#construire-les-deux-images).
+
+Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
 Le choix de la CI dépend de deux accès concrets. Le job doit pouvoir publier les images et les releases, et l’évaluateur doit pouvoir les consulter pour les deux projets. GitHub Actions avec GitHub Container Registry (GHCR) et GitLab CI avec le registre GitLab sont admis. Le déclencheur de release reste aussi à choisir. [Registre des décisions](adr/README.md)
 
 ## Démarrer avec Docker Compose
+
+Exécuter les commandes depuis la racine avec Docker Compose récent, prenant en charge `configs.content` et `up --wait`. Chaque projet peut démarrer seul. Compose construit son image applicative si elle manque localement. Un premier démarrage de Workshop télécharge également l’image PostgreSQL épinglée. Les ports hôtes sont publiés sur `127.0.0.1`.
 
 ### Olympic
 
@@ -23,6 +27,63 @@ curl -fsS http://127.0.0.1/assets/mock/olympic.json
 ```
 
 Ouvrir `http://localhost` pour voir les cinq pays. Si le port 80 est occupé, définir `OLYMPIC_PORT` avant le démarrage et ouvrir le port choisi. Pour arrêter le site, utiliser `docker compose -f docker/olympic/docker-compose.yml down`.
+
+### Workshop
+
+Sous Linux, préparer une seule fois les deux secrets hors du dépôt. Le répertoire privé réserve leur accès sur l’hôte à son propriétaire. Les fichiers peuvent ainsi être lus, une fois montés, par les utilisateurs distincts des conteneurs. Conserver ce répertoire pour les démarrages suivants sur le même volume.
+
+```bash
+dossier_workshop="${XDG_CONFIG_HOME:-$HOME/.config}/p6-workshop"
+(
+  set -eu
+  umask 077
+  mkdir -p "$(dirname "$dossier_workshop")"
+  mkdir -m 700 "$dossier_workshop"
+  for nom in admin app; do
+    valeur=$(openssl rand -hex 32)
+    printf '%s' "$valeur" > "$dossier_workshop/$nom"
+    chmod 0444 "$dossier_workshop/$nom"
+  done
+  printf 'WORKSHOP_DB_ADMIN_PASSWORD_FILE="%s/admin"\nWORKSHOP_DB_APP_PASSWORD_FILE="%s/app"\n' \
+    "$dossier_workshop" "$dossier_workshop" > "$dossier_workshop/compose.env"
+)
+```
+
+À chaque démarrage, reprendre le même fichier d’environnement. Il contient les chemins des secrets. Le rôle `workshops_user` lit et crée les données métier. Hibernate valide le schéma initialisé par PostgreSQL. [Configuration Workshop](docker/workshop/docker-compose.yml)
+
+```bash
+dossier_workshop="${XDG_CONFIG_HOME:-$HOME/.config}/p6-workshop"
+docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml up -d --wait
+curl -fsS http://127.0.0.1:8080/api/workshops
+```
+
+Sur un volume neuf, la réponse inclut « Workshop 1 », lié à la notion « Docker ». Le port de l’API se règle avec `WORKSHOP_PORT` si 8080 est occupé. La base utilise le volume nommé `postgres_data` du projet Compose et communique sur le réseau interne. Pour arrêter les services en conservant les ateliers, utiliser la commande suivante.
+
+```bash
+docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml down
+```
+
+<details>
+<summary>Reprendre une première initialisation interrompue</summary>
+
+Sur un volume neuf, la préparation des tables, du rôle et des droits s’exécute dans une seule transaction. Si elle échoue, par exemple parce que les deux mots de passe sont identiques, PostgreSQL peut redémarrer sur le volume déjà initialisé tandis que la sonde applicative reste en échec. Conserver le secret administrateur initial et corriger le fichier applicatif dans le répertoire privé. Après avoir confirmé dans les journaux l’échec de la première transaction, remonter les fichiers et rejouer cette initialisation sur le même volume.
+
+```bash
+(
+  set -e
+  compose_workshop=(docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml)
+  "${compose_workshop[@]}" up -d --no-deps --force-recreate db
+  for essai in {1..30}; do
+    "${compose_workshop[@]}" exec -T -u postgres db pg_isready -q -U postgres -d workshopsdb && break
+    sleep 1
+  done
+  "${compose_workshop[@]}" exec -T -u postgres db psql -X -v ON_ERROR_STOP=1 -U postgres -d workshopsdb \
+    -f /docker-entrypoint-initdb.d/10-workshop.sql
+  "${compose_workshop[@]}" up -d --wait
+)
+```
+
+</details>
 
 ## Prendre en main les starters
 
@@ -97,12 +158,13 @@ Dans un autre terminal, `curl -i http://localhost:8080/api/workshops` doit renvo
 
 Placer les livrables d’industrialisation en dehors de `front/` et de `back/`. Cela comprend les Dockerfiles, les fichiers Compose de la mission, le lanceur de tests commun et les configurations CI/CD et `semantic-release`. Lors de la fabrication des images, les sources des deux starters servent d’entrées en lecture seule.
 
-### Construire l’image Olympic
+### Construire les deux images
 
 Depuis la racine, utiliser Docker avec BuildKit. Chaque commande prend pour contexte le seul starter concerné. Le fichier `Dockerfile.dockerignore` placé à côté de chaque Dockerfile limite les fichiers transmis au constructeur.
 
 ```bash
 docker build -f docker/olympic/Dockerfile -t olympic-games:0.1.3 front/
+docker build -f docker/workshop/Dockerfile -t workshop-organizer:0.2.4 back/
 ```
 
 Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu de `dist/olympic-games-starter/browser/` sur le port 80 avec la configuration du starter. Pour vérifier le site, lancer la commande suivante, ouvrir `http://127.0.0.1:8081` et retrouver les cinq pays. Ctrl+C arrête le conteneur. [Dockerfile Angular](docker/olympic/Dockerfile) · [Configuration Nginx](front/nginx/nginx.conf)
@@ -110,6 +172,8 @@ Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu
 ```bash
 docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
 ```
+
+Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Pour utiliser cette image avec le Compose historique du starter, lui ajouter le tag attendu avec `docker tag workshop-organizer:0.2.4 workshop-organizer:latest`. [Dockerfile Java](docker/workshop/Dockerfile) · [Compose du starter](back/docker-compose.yml)
 
 ### Tests et release
 

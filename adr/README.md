@@ -1,6 +1,10 @@
 # Décisions d’architecture du projet P6
 
-Aucune décision d’architecture (ADR) numérotée n’est consignée pour P6. Ce registre sert à expliquer les choix qui engagent les deux applications ou leur livraison. Les options ci-dessous restent ouvertes.
+| Décision | Statut |
+| --- | --- |
+| [ADR-0001 · Sécuriser les deux environnements Compose de recette](0001-securiser-les-environnements-compose.md) | Vérifiée le 9 décembre 2026 sur les deux environnements Compose, avec contrôle du réseau, des secrets, des droits SQL et de la restauration de données de recette. |
+
+Le choix de la plateforme CI et la stratégie de release restent ouverts.
 
 ## Cadre fixé par la mission
 
@@ -22,4 +26,4 @@ Pour `REL-001` et `REL-002`, le starter Angular déclare `0.1.3` et le projet Ja
 
 ## Consigner un choix
 
-Reprendre le [modèle d’ADR](modele.md) au prochain numéro libre, en commençant par `0001`. Citer les identifiants d’exigence, les options examinées, le critère qui a emporté la décision et ses conséquences. Ajouter ici le lien et le statut de la fiche. Une fois le choix mis en œuvre, joindre la preuve à la fiche. Si un arbitrage évolue, relier la nouvelle décision à celle qu’elle remplace.
+Reprendre le [modèle d’ADR](modele.md) au prochain numéro libre. Citer les identifiants d’exigence, les options examinées, le critère qui a emporté la décision et ses conséquences. Ajouter ici le lien et le statut de la fiche. Une fois le choix mis en œuvre, joindre la preuve à la fiche. Si un arbitrage évolue, relier la nouvelle décision à celle qu’elle remplace.

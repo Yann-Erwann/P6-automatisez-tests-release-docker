@@ -1,0 +1,98 @@
+name: p6-workshop
+
+services:
+  app:
+    image: workshop-organizer:0.2.4
+    pull_policy: never
+    build:
+      context: ../../back
+      dockerfile: ../docker/workshop/Dockerfile
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${WORKSHOP_PORT:-8080}:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/workshopsdb
+      SPRING_DATASOURCE_USERNAME: workshops_user
+      SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+    secrets:
+      - source: app_password
+        target: spring.datasource.password
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "--head", "--output", "/dev/null", "http://127.0.0.1:8080/index.html"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+
+  db:
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+    environment:
+      POSTGRES_DB: workshopsdb
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/admin_password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    secrets:
+      - admin_password
+      - app_password
+    configs:
+      - source: starter_schema
+        target: /workshop-schema.sql
+      - source: workshop_init
+        target: /docker-entrypoint-initdb.d/10-workshop.sql
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          PGPASSWORD="$$(cat /run/secrets/app_password)"
+          psql -X -w -h 127.0.0.1 -U workshops_user -d workshopsdb
+          -c 'SELECT id FROM public.workshop_model LIMIT 0' >/dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 8
+      start_period: 30s
+
+volumes:
+  postgres_data:
+
+secrets:
+  admin_password:
+    file: ${WORKSHOP_DB_ADMIN_PASSWORD_FILE:?Supply the absolute path of the PostgreSQL administrator password file}
+  app_password:
+    file: ${WORKSHOP_DB_APP_PASSWORD_FILE:?Supply the absolute path of the Workshop application password file}
+
+configs:
+  starter_schema:
+    file: ../../back/db/00001_0.0.0_init_create.sql
+  workshop_init:
+    content: |
+      \set ON_ERROR_STOP on
+      BEGIN;
+      \i /workshop-schema.sql
+      CREATE ROLE workshops_user LOGIN;
+      DO $$provision$$
+      DECLARE
+        app_password text := rtrim(pg_read_file('/run/secrets/app_password'), chr(10));
+        admin_password text := rtrim(pg_read_file('/run/secrets/admin_password'), chr(10));
+      BEGIN
+        IF app_password = '' OR app_password = admin_password THEN
+          RAISE EXCEPTION 'Workshop requires a nonempty application password distinct from the administrator password';
+        END IF;
+        BEGIN
+          EXECUTE format('ALTER ROLE workshops_user PASSWORD %L', app_password);
+        EXCEPTION WHEN OTHERS THEN
+          RAISE EXCEPTION 'Could not set the Workshop application password';
+        END;
+      END
+      $$provision$$;
+      REVOKE ALL ON DATABASE workshopsdb FROM PUBLIC;
+      REVOKE ALL ON SCHEMA public FROM PUBLIC;
+      GRANT CONNECT ON DATABASE workshopsdb TO workshops_user;
+      GRANT USAGE ON SCHEMA public TO workshops_user;
+      GRANT SELECT, INSERT ON public.notion_model, public.workshop_model, public.workshop_model_notions TO workshops_user;
+      GRANT USAGE ON SEQUENCE public.workshop_model_id_seq TO workshops_user;
+      COMMIT;
