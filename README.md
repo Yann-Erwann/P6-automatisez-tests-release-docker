@@ -9,9 +9,20 @@ Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications ind�
 
 ## État et choix à trancher
 
-Avec `SPRING_DATASOURCE_PASSWORD` renseignée dans l’environnement, la validation `docker compose -f back/docker-compose.yml config --quiet` a réussi. Le Compose utilise ce même mot de passe pour l’API et pour PostgreSQL. Le Compose Java décrit deux services, `app` et `db`, et référence les images `workshop-organizer` et `postgres:13`. L’image applicative doit être construite au préalable. Les deux Dockerfiles, le Compose Angular, le volume PostgreSQL et l’ordonnancement par contrôle de santé restent à livrer. En copie isolée, le build Angular a produit le site et ses 5 tests ont réussi. Gradle a produit le WAR et les 2 tests de services Java ont réussi. Le démarrage des deux environnements Compose et la persistance des ateliers restent à vérifier. [Compose du starter](back/docker-compose.yml)
+Olympic sert les cinq pays du JSON avec Nginx. [Compose Olympic](docker/olympic/docker-compose.yml)
 
 Le choix de la CI dépend de deux accès concrets. Le job doit pouvoir publier les images et les releases, et l’évaluateur doit pouvoir les consulter pour les deux projets. GitHub Actions avec GitHub Container Registry (GHCR) et GitLab CI avec le registre GitLab sont admis. Le déclencheur de release reste aussi à choisir. [Registre des décisions](adr/README.md)
+
+## Démarrer avec Docker Compose
+
+### Olympic
+
+```bash
+docker compose -f docker/olympic/docker-compose.yml up -d
+curl -fsS http://127.0.0.1/assets/mock/olympic.json
+```
+
+Ouvrir `http://localhost` pour voir les cinq pays. Si le port 80 est occupé, définir `OLYMPIC_PORT` avant le démarrage et ouvrir le port choisi. Pour arrêter le site, utiliser `docker compose -f docker/olympic/docker-compose.yml down`.
 
 ## Prendre en main les starters
 
@@ -85,6 +96,22 @@ Dans un autre terminal, `curl -i http://localhost:8080/api/workshops` doit renvo
 ## Passer du poste local à la livraison
 
 Placer les livrables d’industrialisation en dehors de `front/` et de `back/`. Cela comprend les Dockerfiles, les fichiers Compose de la mission, le lanceur de tests commun et les configurations CI/CD et `semantic-release`. Lors de la fabrication des images, les sources des deux starters servent d’entrées en lecture seule.
+
+### Construire l’image Olympic
+
+Depuis la racine, utiliser Docker avec BuildKit. Chaque commande prend pour contexte le seul starter concerné. Le fichier `Dockerfile.dockerignore` placé à côté de chaque Dockerfile limite les fichiers transmis au constructeur.
+
+```bash
+docker build -f docker/olympic/Dockerfile -t olympic-games:0.1.3 front/
+```
+
+Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu de `dist/olympic-games-starter/browser/` sur le port 80 avec la configuration du starter. Pour vérifier le site, lancer la commande suivante, ouvrir `http://127.0.0.1:8081` et retrouver les cinq pays. Ctrl+C arrête le conteneur. [Dockerfile Angular](docker/olympic/Dockerfile) · [Configuration Nginx](front/nginx/nginx.conf)
+
+```bash
+docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
+```
+
+### Tests et release
 
 Après la recette des deux environnements Compose, le lanceur commun doit produire les rapports JUnit XML sous `test-results/`. Pour chaque application, le pipeline doit relier le rapport au commit testé, publier l’image avec une référence identifiant branche et SHA, puis utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
 
