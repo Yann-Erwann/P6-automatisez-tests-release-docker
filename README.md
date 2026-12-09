@@ -203,8 +203,21 @@ Depuis la racine, avec Docker et Trivy, exporter la plateforme utilisée en rece
 
 Le rapport du verrou npm couvre également les outils de développement. Pour identifier les paquets envoyés au navigateur, relancer `npm run build -- --stats-json` en copie isolée, relever les modules qui contribuent aux fichiers JavaScript et comparer les empreintes des fichiers avec celles de l’image. Pour Java, rapprocher les chemins du rapport avec les JAR de `WEB-INF/lib` dans le WAR servi. Conserver l’empreinte de l’image, la version de Trivy et la date de ses bases avec les résultats. [Formats SBOM pris en charge par Trivy](https://trivy.dev/docs/latest/supply-chain/sbom/)
 
-### Tests et release
+### Exécuter les tests avec le lanceur commun
 
-Après la recette des deux environnements Compose, le lanceur commun doit produire les rapports JUnit XML sous `test-results/`. Pour chaque application, le pipeline doit relier le rapport au commit testé, publier l’image avec une référence identifiant branche et SHA, puis utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
+Depuis la racine, utiliser Python 3.9 ou ultérieur sous Linux ou macOS. Pour Olympic, installer Chrome ou Chromium et sélectionner Node avec npm. Si le navigateur est installé hors du `PATH`, définir `CHROME_BIN` avec le chemin de son exécutable. Pour Workshop, sélectionner un JDK 21. Le wrapper fourni télécharge Gradle et les tests de services utilisent des repositories simulés.
+
+```bash
+mise exec node@20.20.2 -- python3 run-tests.py front
+mise exec java@temurin-21.0.13.1+2.0.LTS -- python3 run-tests.py back
+```
+
+Le [lanceur](run-tests.py) détecte Angular ou Spring Boot dans le dossier passé en argument, ou dans le dossier courant si on omet cet argument. Il vérifie les outils et travaille sur une copie sous `/tmp`. Pour choisir un autre emplacement, définir `TMPDIR` avec un dossier existant hors du dépôt et du projet testé. Pour Angular, il installe les dépendances du verrou avec `npm ci` puis lance `npm test`. Pour Java, il lance la tâche `test` du wrapper Gradle.
+
+Les rapports JUnit XML sont disponibles à côté du lanceur, dans `test-results/angular/` et `test-results/spring-boot/`. Chaque exécution efface les anciens XML de la suite sélectionnée. Une assertion en échec produit un rapport frais et un code de sortie non nul. Une dépendance manquante interrompt le lancement avec un diagnostic. Le code zéro confirme que la commande a réussi et qu’au moins un cas de test figure dans les rapports.
+
+### Livraison continue à réaliser
+
+Pour chaque application, le pipeline doit relier le rapport au commit testé, publier l’image avec une référence identifiant branche et SHA, puis utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
 
 Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)
