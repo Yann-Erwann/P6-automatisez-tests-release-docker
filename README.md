@@ -13,7 +13,7 @@ Les cinq tests Angular et les deux tests de services Java ont réussi en copie i
 
 Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans ont relevé des alertes critiques dans l’image Java et dans l’utilitaire `gosu` de l’image PostgreSQL. Leur traitement reste ouvert avant publication. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
-Le choix de la CI dépend de deux accès concrets. Le job doit pouvoir publier les images et les releases, et l’évaluateur doit pouvoir les consulter pour les deux projets. GitHub Actions avec GitHub Container Registry (GHCR) et GitLab CI avec le registre GitLab sont admis. Le déclencheur de release reste aussi à choisir. [Registre des décisions](adr/README.md)
+La CI de test utilise GitHub Actions. Le workflow définit un job pour chaque application et joint ses rapports JUnit à l’exécution. Les droits de publication sur GHCR et le déclencheur de release seront vérifiés aux étapes de livraison. [Workflow de test](.github/workflows/ci.yml) · [Décision de CI](adr/0002-executer-les-tests-avec-github-actions.md)
 
 ## Démarrer avec Docker Compose
 
@@ -203,7 +203,7 @@ Depuis la racine, avec Docker et Trivy, exporter la plateforme utilisée en rece
 
 Le rapport du verrou npm couvre également les outils de développement. Pour identifier les paquets envoyés au navigateur, relancer `npm run build -- --stats-json` en copie isolée, relever les modules qui contribuent aux fichiers JavaScript et comparer les empreintes des fichiers avec celles de l’image. Pour Java, rapprocher les chemins du rapport avec les JAR de `WEB-INF/lib` dans le WAR servi. Conserver l’empreinte de l’image, la version de Trivy et la date de ses bases avec les résultats. [Formats SBOM pris en charge par Trivy](https://trivy.dev/docs/latest/supply-chain/sbom/)
 
-### Exécuter les tests avec le lanceur commun
+### Exécuter les tests en local avec le lanceur commun
 
 Depuis la racine, utiliser Python 3.9 ou ultérieur sous Linux ou macOS. Pour Olympic, installer Chrome ou Chromium et sélectionner Node avec npm. Si le navigateur est installé hors du `PATH`, définir `CHROME_BIN` avec le chemin de son exécutable. Pour Workshop, sélectionner un JDK 21. Le wrapper fourni télécharge Gradle et les tests de services utilisent des repositories simulés.
 
@@ -216,8 +216,21 @@ Le [lanceur](run-tests.py) détecte Angular ou Spring Boot dans le dossier pass�
 
 Les rapports JUnit XML sont disponibles à côté du lanceur, dans `test-results/angular/` et `test-results/spring-boot/`. Chaque exécution efface les anciens XML de la suite sélectionnée. Une assertion en échec produit un rapport frais et un code de sortie non nul. Une dépendance manquante interrompt le lancement avec un diagnostic. Le code zéro confirme que la commande a réussi et qu’au moins un cas de test figure dans les rapports.
 
-### Livraison continue à réaliser
+### Vérifier les tests dans GitHub Actions
 
-Pour chaque application, le pipeline doit relier le rapport au commit testé, publier l’image avec une référence identifiant branche et SHA, puis utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
+À chaque push et à chaque ouverture ou mise à jour de pull request, le workflow **Tests** lance deux jobs en parallèle. Chacun copie son application dans le dossier temporaire du runner et appelle directement ses outils. [Workflow GitHub Actions](.github/workflows/ci.yml)
+
+| Job | Commandes de test | Fichiers qui déterminent la clé du cache de dépendances |
+| --- | --- | --- |
+| `Tests / angular` | `npm ci` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
+| `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
+
+Dans **Actions → Tests**, ouvrir l’exécution puis télécharger l’artefact `junit-<application>-<sha>-<tentative>`. Les XML identifient les cas exécutés, y compris les assertions en échec. Sur une pull request, le SHA correspond à la fusion de test avec la branche cible. Pour vérifier le cache, retrouver la même clé lors de deux exécutions successives sur la même branche et consulter l’étape de préparation de Node.js ou du JDK. [Artefacts GitHub Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)
+
+Pour réutiliser le même YAML dans un dépôt où une seule application se trouve à la racine, définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
+
+### Publication des images et releases à réaliser
+
+Pour chaque application, le prochain job de build devra publier l’image avec une référence identifiant branche et SHA. Le job de release utilisera ensuite `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
 
 Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)

@@ -3,8 +3,9 @@
 | Décision | Statut |
 | --- | --- |
 | [ADR-0001 · Sécuriser les deux environnements Compose de recette](0001-securiser-les-environnements-compose.md) | Vérifiée le 9 décembre 2026 sur les deux environnements Compose, avec contrôle du réseau, des secrets, des droits SQL et de la restauration de données de recette. |
+| [ADR-0002 · Exécuter les tests avec GitHub Actions](0002-executer-les-tests-avec-github-actions.md) | Retenue pour le job de test de chaque application. |
 
-Le choix de la plateforme CI et la stratégie de release restent ouverts.
+La stratégie de release reste ouverte.
 
 ## Cadre fixé par la mission
 
@@ -12,9 +13,7 @@ Chaque application doit démarrer avec son propre Compose. Nginx doit servir le 
 
 ## Plateforme CI et registre d’images
 
-Pour `CI-001`, `CI-002` et `LIV-001`, la mission accepte GitHub Actions avec GitHub Container Registry ou GitLab CI avec GitLab Container Registry. Les exemples GitLab des starters publient des paquets npm et Maven. Le choix du registre Docker reste à faire. [README Angular](../front/README.md) · [Configuration de publication Gradle](../back/build.gradle)
-
-Avant d’écrire le workflow commun, vérifier où seront hébergés les deux projets, si le job de build peut y publier les images, si le job de release peut créer les tags et les releases et si l’évaluateur pourra les consulter. Privilégier la plateforme qui réunit ces accès et permet de réutiliser la configuration. Consigner comme preuve une exécution par application, son rapport JUnit et l’image identifiée par la branche et le SHA.
+GitHub Actions est retenu pour `CI-001`. À l’étape `CI-002`, vérifier les droits du job de build sur GHCR et l’accès de l’évaluateur aux images publiées. Pour `LIV-001`, consigner l’exécution de test de chaque application, son rapport JUnit et l’image identifiée par la branche et le SHA. [Décision du job de test](0002-executer-les-tests-avec-github-actions.md)
 
 ## Version et déclenchement des releases
 
