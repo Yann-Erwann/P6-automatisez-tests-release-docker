@@ -31,8 +31,8 @@ d’où les builds en copie.
 
 ```bash
 case "$(git rev-parse --show-object-format)" in
-  sha1)   reference=3b72d68b75093c9e6fae97e058ad94ae031300c0 ;;
-  sha256) reference=6b148438e73eb541f919466f34012875c926886948201247b0ea3464e07196c5 ;;
+  sha1)   reference=a610542ca3aeeab469b94868b629ae97c66a8dd9 ;;
+  sha256) reference=6e2b10127f67f6df5e6caa6f15eda5756a981a6b37b344f247297f412aa7479c ;;
 esac
 git diff --cached --exit-code "$reference" -- front/ back/ &&
 git diff --exit-code -- front/ back/ &&
