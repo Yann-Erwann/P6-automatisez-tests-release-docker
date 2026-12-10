@@ -1,4 +1,3 @@
 /test-results/
 /.artifacts/test-results/
-/release/node_modules/
 /.github/scripts/release/node_modules/

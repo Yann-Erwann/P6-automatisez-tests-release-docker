@@ -18,6 +18,8 @@ jobs:
       actions: read
       packages: read
       security-events: write
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     strategy:
       fail-fast: false
       matrix:
@@ -29,34 +31,47 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Identifier la dernière livraison réussie
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch="$DEFAULT_BRANCH" -f event=push -f status=success -F per_page=1 \
+            --jq '.workflow_runs[0]' > "$RUNNER_TEMP/publication.json"
 
       - name: Retrouver les digests de la dernière livraison réussie
         id: published
         env:
           GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           APP: ${{ matrix.app }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/reports"
-          run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-            -f branch="$DEFAULT_BRANCH" -f event=push -f status=success -F per_page=1 --jq '.workflow_runs[0]')
-          sha=$(jq -er .head_sha <<< "$run")
+          publication="$RUNNER_TEMP/publication.json"
+          sha=$(jq -er .head_sha "$publication")
           branch=$(printf '%s' "$DEFAULT_BRANCH" | LC_ALL=C tr -cs 'a-zA-Z0-9._-' '-' | cut -c1-60)
           tag="b-$branch-$sha"
           printf '%s' "$GH_TOKEN" | docker login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+
+          manifest_digest() {
+            skopeo inspect --raw "$1" | sha256sum | awk '{print "sha256:" $1}'
+          }
+
           pull_image() {
-            local name=$1 output=$2 registry="ghcr.io/${GITHUB_REPOSITORY,,}" digest local_digest config
-            digest=$(skopeo inspect --raw "docker://$registry/$name:$tag" | sha256sum)
-            digest="sha256:${digest%% *}"
-            skopeo copy --preserve-digests "docker://$registry/$name@$digest" "oci:$RUNNER_TEMP/$output"
-            local_digest=$(skopeo inspect --raw "oci:$RUNNER_TEMP/$output" | sha256sum)
-            test "$digest" = "sha256:${local_digest%% *}"
-            config=$(jq -er '.config.digest' "$RUNNER_TEMP/$output/blobs/sha256/${digest#sha256:}")
+            local name=$1 output=$2 digest local_digest config
+            local image="ghcr.io/${GITHUB_REPOSITORY,,}/$name" layout="$RUNNER_TEMP/$output"
+            digest=$(manifest_digest "docker://$image:$tag")
+            skopeo copy --preserve-digests "docker://$image@$digest" "oci:$layout"
+            local_digest=$(manifest_digest "oci:$layout")
+            test "$digest" = "$local_digest"
+
+            config=$(jq -er '.config.digest' "$layout/blobs/sha256/${digest#sha256:}")
             [[ "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
             printf '%s=%s\n' "$output" "$digest" >> "$GITHUB_OUTPUT"
-            jq -n --arg name "$name" --arg digest "$digest" --arg config "$config" --arg tag "$tag" --argjson run "$run" \
-              '{image:$name, digest:$digest, configDigest:$config, tag:$tag, commit:$run.head_sha, publication:$run.html_url}' \
+            jq --arg name "$name" --arg digest "$digest" --arg config "$config" --arg tag "$tag" \
+              '{image:$name, digest:$digest, configDigest:$config, tag:$tag, commit:.head_sha, publication:.html_url}' "$publication" \
               > "$RUNNER_TEMP/reports/$name.publication.json"
           }
           case "$APP" in
@@ -90,26 +105,32 @@ jobs:
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          workflow="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          commit=$(jq -er .head_sha "$RUNNER_TEMP/publication.json")
+          workflow="$GITHUB_REPOSITORY/$(bash .github/scripts/security/publication-signer.sh "$commit")"
           ref="refs/heads/$DEFAULT_BRANCH"
           failed=0
           for record in "$RUNNER_TEMP"/reports/*.publication.json; do
-            read -r name digest config commit < <(jq -r '[.image,.digest,.configDigest,.commit] | @tsv' "$record")
+            read -r name digest config < <(jq -r '[.image,.digest,.configDigest] | @tsv' "$record")
+            jq -e --arg commit "$commit" '.commit == $commit' "$record" > /dev/null
             subject="ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest"
             cosign verify --certificate-identity "$GITHUB_SERVER_URL/$workflow@$ref" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-github-workflow-sha "$commit" "$subject" || failed=1
-            policy=(--bundle-from-oci --repo "$GITHUB_REPOSITORY" --signer-workflow "$workflow"
-                    --signer-digest "$commit" --source-digest "$commit" --source-ref "$ref")
+            policy=(
+              --repo "$GITHUB_REPOSITORY" --bundle-from-oci
+              --signer-workflow "$workflow" --signer-digest "$commit"
+              --source-ref "$ref" --source-digest "$commit"
+            )
             gh attestation verify "oci://$subject" "${policy[@]}" \
               --predicate-type https://slsa.dev/provenance/v1 || failed=1
             gh attestation verify "oci://$subject" "${policy[@]}" --predicate-type https://cyclonedx.org/bom --format json \
-              | jq -e --arg config "$config" 'any(.[].verificationResult.statement.predicate;
-                  .bomFormat == "CycloneDX" and any(.metadata.component.properties[]?;
-                    .name == "aquasecurity:trivy:ImageID" and .value == $config))' > /dev/null || {
+              | jq -e --arg config "$config" '
+                  any(.[].verificationResult.statement.predicate;
+                    .bomFormat == "CycloneDX" and
+                    any(.metadata.component.properties[]?; .name == "aquasecurity:trivy:ImageID" and .value == $config))
+                ' > /dev/null || {
                 echo "::error::Attestation CycloneDX absente, invalide ou incompatible avec $subject"
                 failed=1
               }

@@ -4,9 +4,11 @@ on:
   workflow_call:
     inputs:
       app:
+        description: Identifiant de la matrice, angular ou spring-boot.
         type: string
         required: true
       project-path:
+        description: Chemin du projet depuis la racine du dépôt.
         type: string
         required: true
       candidate:
@@ -20,7 +22,9 @@ permissions:
 jobs:
   publish:
     name: Publier sur GHCR
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: &default-branch-push >-
+      github.event_name == 'push' && github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
@@ -43,8 +47,13 @@ jobs:
         env:
           CANDIDATE: ${{ inputs.candidate }}
           APP: ${{ inputs.app }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::La livraison exige un push sur la référence exacte de la branche par défaut."
+            exit 1
+          fi
           jq -e --arg app "$APP" --arg sha "$GITHUB_SHA" '
             def sha256: strings | test("^sha256:[a-f0-9]{64}$");
             def artifact_id: strings | test("^[1-9][0-9]*$");
@@ -53,8 +62,8 @@ jobs:
             (if $app == "spring-boot" then .name == "workshop-organizer" and (.postgres | sha256)
              else $app == "angular" and .name == "olympic-games" and .postgres == "" end)
           ' <<< "$CANDIDATE" > /dev/null
-          jq -r 'to_entries[] | select(.key == "archive" or .key == "reports" or .key == "name" or .key == "digest" or .key == "postgres")
-                 | "\(.key)=\(.value)"' <<< "$CANDIDATE" >> "$GITHUB_OUTPUT"
+          jq -r '{archive, reports, name, digest, postgres} | to_entries[] | "\(.key)=\(.value)"' \
+            <<< "$CANDIDATE" >> "$GITHUB_OUTPUT"
 
       - name: Récupérer la candidate qualifiée
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -136,7 +145,7 @@ jobs:
   attest:
     name: Signer et attester / ${{ matrix.image }}
     needs: publish
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: *default-branch-push
     strategy:
       fail-fast: false
       matrix:
@@ -180,7 +189,9 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/reports"
           candidate=candidate.json
-          if [[ "$REPORT" == postgres ]]; then candidate=postgres-candidate.json; fi
+          if [[ "$REPORT" == postgres ]]; then
+            candidate=postgres-candidate.json
+          fi
           jq -e --arg image "$IMAGE" --arg digest "$DIGEST" --arg commit "$GITHUB_SHA" \
             '.application == $image and .digest == $digest and .commit == $commit' "$candidate" > /dev/null
           config=$(jq -er --arg digest "$DIGEST" 'select(.manifestDigest == $digest) | .configDigest' "$REPORT.image.json")
@@ -219,13 +230,16 @@ jobs:
         run: |
           set -euo pipefail
           cosign sign --yes "$SUBJECT"
-          workflow="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          workflow="$GITHUB_REPOSITORY/.github/workflows/reusable-release.yml"
           # Le certificat OIDC identifie le workflow réutilisable de signature via job_workflow_ref.
           cosign verify --certificate-identity "$GITHUB_SERVER_URL/$workflow@$GITHUB_REF" \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com \
             --certificate-github-workflow-sha "$GITHUB_SHA" "$SUBJECT"
-          policy=(--repo "$GITHUB_REPOSITORY" --bundle-from-oci --signer-workflow "$workflow"
-                  --signer-digest "$GITHUB_SHA" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF")
+          policy=(
+            --repo "$GITHUB_REPOSITORY" --bundle-from-oci
+            --signer-workflow "$workflow" --signer-digest "$GITHUB_SHA"
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          )
           gh attestation verify "oci://$SUBJECT" "${policy[@]}" --predicate-type https://slsa.dev/provenance/v1
           gh attestation verify "oci://$SUBJECT" "${policy[@]}" --predicate-type https://cyclonedx.org/bom --format json \
             | jq -e --slurpfile bom "$SBOM" 'any(.[]; .verificationResult.statement.predicate == $bom[0])'
@@ -233,13 +247,23 @@ jobs:
   semantic:
     name: Release sémantique
     needs: [publish, attest]
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    if: *default-branch-push
     concurrency: semantic-release-${{ inputs.app }}-${{ github.ref_name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .github/scripts/release
     permissions:
       contents: write
       packages: write
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RELEASE_APP: ${{ inputs.app }}
+      RELEASE_CANDIDATE: ${{ inputs.candidate }}
+      RELEASE_IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+      RELEASE_IMAGE_NAME: ${{ needs.publish.outputs.image-name }}
+      RELEASE_POSTGRES_DIGEST: ${{ needs.publish.outputs.postgres-digest }}
     steps:
       - name: Récupérer tout l’historique qualifié
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -248,11 +272,10 @@ jobs:
           persist-credentials: false
 
       - name: Préparer Node.js et le cache du moteur de release
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        uses: ./.github/actions/setup-node
         with:
           node-version: '26.15.0'
-          cache: npm
-          cache-dependency-path: release/package-lock.json
+          cache-dependency-path: .github/scripts/release/package-lock.json
 
       - name: Récupérer les SBOM qualifiés
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -262,38 +285,73 @@ jobs:
           path: ${{ runner.temp }}/qualified-reports
 
       - name: Installer le moteur de release verrouillé
-        working-directory: release
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Vérifier les signatures du graphe npm
-        working-directory: release
-        run: npm audit signatures
-
-      - name: Vérifier le moteur de release
-        working-directory: release
-        env:
-          P6_GIT_INTEGRATION: 'true'
-        run: npm test
+        run: |
+          npm ls --depth=0 -- @semantic-release/github@12.0.11
+          npm ls --depth=0 -- semver@7.8.6
+          npm audit signatures
 
       - name: Autoriser le retag par digest dans GHCR
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
 
-      - name: Calculer et publier la release de l’application
-        id: semantic
-        working-directory: release
-        env:
+      - name: Contrôler la reprise de la release avec semver
+        id: previous
+        env: &release-environment
           GITHUB_TOKEN: ${{ github.token }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          RELEASE_APP: ${{ inputs.app }}
-          RELEASE_CANDIDATE: ${{ inputs.candidate }}
-          RELEASE_IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
-          RELEASE_IMAGE_NAME: ${{ needs.publish.outputs.image-name }}
-          RELEASE_POSTGRES_DIGEST: ${{ needs.publish.outputs.postgres-digest }}
           RELEASE_REPORTS: ${{ runner.temp }}/qualified-reports
           RELEASE_OUTPUT: ${{ runner.temp }}/semantic-release-${{ inputs.app }}
-        run: node run-release.mjs
+        run: |
+          node --input-type=module <<'JS'
+          import semver from 'semver';
+          import {applicationFor} from './release-plugin.mjs';
+          import {applicationVersions, checkPreviousRelease} from './release-evidence.mjs';
+
+          const app = applicationFor(process.env.RELEASE_APP);
+          const [latest] = applicationVersions(app).sort(semver.rcompare);
+          await checkPreviousRelease(app, latest, process.env);
+          JS
+
+      - name: Publier la release avec @semantic-release/github
+        id: semantic
+        if: steps.previous.outputs.state == ''
+        env: *release-environment
+        run: |
+          node --input-type=module <<'JS'
+          import semanticRelease, {getLogger, resolveEnvCi} from '@semantic-release/core';
+          import {applicationFor} from './release-plugin.mjs';
+          import {recordPublishedRelease} from './release-evidence.mjs';
+
+          const {env, stdout, stderr} = process;
+          const cwd = process.cwd();
+          const app = applicationFor(env.RELEASE_APP);
+          const options = {
+            ci: true,
+            branches: [env.DEFAULT_BRANCH],
+            repositoryUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`,
+            tagFormat: `${app.tagPrefix}-v\${version}`
+          };
+          const result = await semanticRelease({
+            context: {
+              cwd, env, stdout, stderr, options,
+              envCi: resolveEnvCi({cwd, env}),
+              logger: getLogger({stdout, stderr})
+            },
+            plugins: [
+              ['./release-plugin.mjs', {app: app.id}],
+              ['@semantic-release/github', {
+                assets: [{path: `${env.RELEASE_OUTPUT}/**/*`}],
+                successCommentCondition: false,
+                failCommentCondition: false,
+                releasedLabels: false
+              }]
+            ]
+          });
+          await recordPublishedRelease(app, result, env);
+          JS
 
       - name: Conserver les manifestes, SBOM et références de release
         if: ${{ !cancelled() }}

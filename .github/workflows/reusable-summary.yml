@@ -1,0 +1,341 @@
+name: Bilan CI
+
+on:
+  workflow_call:
+    inputs:
+      projects:
+        description: Tableau JSON d’objets avec les clés app et path.
+        type: string
+        required: true
+      angular-tests:
+        description: Ligne Markdown des compteurs JUnit pour Olympic.
+        type: string
+        required: true
+      spring-boot-tests:
+        description: Ligne Markdown des compteurs JUnit pour Workshop.
+        type: string
+        required: true
+      validation-result:
+        description: Conclusion des contrôles du pipeline et de ses outils.
+        type: string
+        required: true
+      publish-expected:
+        description: Le push cible la référence exacte de livraison.
+        type: boolean
+        required: true
+      test-result:
+        type: string
+        required: true
+      gate-result:
+        type: string
+        required: true
+      read-image-reports:
+        type: boolean
+        required: true
+      read-release-reports:
+        type: boolean
+        required: true
+
+permissions:
+  actions: read
+
+jobs:
+  summary:
+    name: Résultats
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    env:
+      PROJECTS: ${{ inputs.projects || '[{"app":"angular"},{"app":"spring-boot"}]' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      APPLICATION_IMAGES: >-
+        {"angular": ["olympic-games"],
+         "spring-boot": ["workshop-organizer", "workshop-postgres"]}
+      PUBLISH_EXPECTED: ${{ inputs.publish-expected }}
+    steps:
+      - name: Afficher les résultats des tests
+        env:
+          ANGULAR: ${{ inputs.angular-tests }}
+          SPRING_BOOT: ${{ inputs.spring-boot-tests }}
+        run: |
+          {
+            printf '### Tests\n\n'
+            echo '| Application | Réussis | Échoués | Ignorés |'
+            echo '| --- | ---: | ---: | ---: |'
+            printf '%s\n' "$ANGULAR" "$SPRING_BOOT" | sed '/^$/d'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Récupérer les jobs de toutes les tentatives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | {name, run_attempt, conclusion, html_url, steps: [.steps[]? | {name, conclusion}]}' \
+            > "$RUNNER_TEMP/ghcr-jobs.jsonl"; then
+            printf '### Images GHCR\n\nRésultats indisponibles. [Voir les jobs de cette exécution](%s).\n' \
+              "$RUN_URL" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          # Une relance partielle peut réutiliser un contrôle réussi d’une tentative précédente.
+          jq -n '
+            reduce inputs as $job ({};
+              if .[$job.name] == null or $job.run_attempt > .[$job.name].run_attempt
+              then .[$job.name] = $job
+              else .
+              end
+            )
+          ' "$RUNNER_TEMP/ghcr-jobs.jsonl" > "$RUNNER_TEMP/ci-jobs.json"
+
+      - name: Lire les rapports des candidates de cette exécution
+        if: inputs.read-image-reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: image-*
+          path: ${{ runner.temp }}/security-reports
+
+      - name: Lire les résultats des releases de cette exécution
+        if: inputs.read-release-reports
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: semantic-release-*-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/semantic-releases
+
+      - name: Afficher les contrôles de la CI, la sécurité et la décision de publication
+        id: security
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          projects = [project["app"] for project in json.loads(os.environ["PROJECTS"])]
+          packages = json.loads(os.environ["APPLICATION_IMAGES"])
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          jobs = json.loads((runner_temp / "ci-jobs.json").read_text())
+          run_url = os.environ["RUN_URL"]
+
+          def job_link(job):
+              return f'[Voir le contrôle CI]({job.get("html_url", run_url)})'
+
+          def state(job):
+              if not job:
+                  return "Non exécuté"
+              conclusion = job["conclusion"]
+              if conclusion == "failure":
+                  policies = ("Appliquer la politique", "Décider de la publication", "Exiger la réussite")
+                  decisions = [step["conclusion"] for step in job["steps"] if step["name"].startswith(policies)]
+                  if "failure" in decisions:
+                      return "Échec de la politique"
+                  if "skipped" in decisions:
+                      return "Incomplet"
+                  return "Échec du contrôle"
+              return {"success": "Réussi", "skipped": "Ignoré", "cancelled": "Annulé",
+                      "timed_out": "Incomplet (délai dépassé)"}.get(conclusion, "Incomplet")
+
+          def attestation(app, name):
+              gate = jobs.get("Autoriser la publication", {})
+              publish = jobs.get(f"Livraison / {app} / Publier sur GHCR", {})
+              job = jobs.get(f"Livraison / {app} / Signer et attester / {name}", {})
+              if gate.get("conclusion") != "success" or publish.get("conclusion") != "success":
+                  return None
+              if job.get("run_attempt", 0) < max(gate["run_attempt"], publish["run_attempt"]):
+                  return None
+              return job
+
+          header = ["| Contrôle | Périmètre | État | Preuve |", "| --- | --- | --- | --- |"]
+          rows = ["### Validation de la CI", "", *header]
+
+          def add_check(control, scope, job):
+              rows.append(f"| {control} | {scope} | {state(job)} | {job_link(job) if job else '—'} |")
+
+          for name in ("actionlint", "ShellCheck", "zizmor", "Bats", "Lanceur Python", "Moteur de release"):
+              add_check(name, "Pipeline", jobs.get(f"Validation CI / {name}"))
+
+          rows.extend(["", "### Sécurité", "", *header])
+          for app in projects:
+              for tool, control in [("CodeQL", "SAST · CodeQL"), ("OSV-Scanner", "SCA · OSV-Scanner")]:
+                  add_check(control, app, jobs.get(f"Sécurité des sources / {tool} / {app}"))
+              add_check("Images et SBOM · Trivy / CycloneDX", app, jobs.get(f"Image / {app} / Trivy et SBOM"))
+              add_check("DAST · ZAP passif", app, jobs.get(f"Image / {app} / DAST ZAP passif / ZAP passif"))
+          add_check("SCA · OSV-Scanner", "Moteur de release",
+                    jobs.get("Sécurité des sources / OSV-Scanner / release-tooling"))
+          for name in ("Gitleaks", "Trivy / secrets", "Trivy / infrastructure"):
+              add_check(name, "Dépôt", jobs.get(f"Sécurité des sources / {name}"))
+          add_check("Transmission SARIF", "Code Scanning",
+                    jobs.get("Rapports de sécurité / Transmettre les SARIF à Code Scanning"))
+          attested = []
+          for app in projects:
+              for image in packages[app]:
+                  job = attestation(app, image)
+                  add_check("Signature et attestations", image, job)
+                  if job and job["conclusion"] == "success":
+                      attested.append(image)
+          gate = jobs.get("Autoriser la publication", {})
+          rows.extend(["", f"**Décision avant publication** — {state(gate)} · {job_link(gate)}"])
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"attested-images={json.dumps(attested)}", file=output)
+          table = "\n".join(rows)
+          print(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table, file=summary)
+
+      - name: Afficher les images GHCR
+        shell: python
+        env:
+          GATE_RESULT: ${{ inputs.gate-result }}
+          VALIDATION_RESULT: ${{ inputs.validation-result }}
+          TEST_RESULT: ${{ inputs.test-result }}
+          ATTESTED_IMAGES: ${{ steps.security.outputs.attested-images }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+          from urllib.request import Request, urlopen
+
+          projects = [project["app"] for project in json.loads(os.environ["PROJECTS"])]
+          packages = json.loads(os.environ["APPLICATION_IMAGES"])
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          jobs = json.loads((runner_temp / "ci-jobs.json").read_text())
+          run_url = os.environ["RUN_URL"]
+          repository = os.environ["GITHUB_REPOSITORY"]
+          repo_url = f'{os.environ["GITHUB_SERVER_URL"]}/{repository}'
+          attested = json.loads(os.environ["ATTESTED_IMAGES"])
+
+          def job_link(job):
+              return f'[Voir le contrôle CI]({job.get("html_url", run_url)})'
+
+          def image_job(app, name):
+              return jobs.get(f"Image / {app} / {name}", {})
+
+          def image_delivery(app):
+              build = image_job(app, "Construction / Construire et vérifier")
+              scan = image_job(app, "Trivy et SBOM")
+              dast = image_job(app, "DAST ZAP passif / ZAP passif")
+              gate = jobs.get("Autoriser la publication", {})
+              publish = jobs.get(f"Livraison / {app} / Publier sur GHCR", {})
+              for group, result, reason in [
+                  ("Validation CI", os.environ["VALIDATION_RESULT"], "Bloquée par la validation de la CI"),
+                  ("Tests", os.environ["TEST_RESULT"], "Bloquée par les tests"),
+              ]:
+                  if result != "success":
+                      failed = [f'[{name}]({job["html_url"]})' for name, job in sorted(jobs.items())
+                                if name.startswith(f"{group} / ") and job["conclusion"] not in ("success", "skipped")]
+                      return reason, " · ".join(failed) or f"[Exécution]({run_url})", False
+              if build.get("conclusion") != "success":
+                  return "Qualification fonctionnelle non validée", job_link(build), False
+              for label, job in [("Trivy", scan), ("ZAP passif", dast)]:
+                  if job.get("conclusion") != "success" or job["run_attempt"] < build["run_attempt"]:
+                      return f"Qualification non validée ({label})", job_link(job), False
+              if os.environ["GATE_RESULT"] != "success":
+                  return "Publication bloquée par la politique CI", job_link(gate), False
+              if os.environ["PUBLISH_EXPECTED"] != "true":
+                  return "Qualifiée · publication non prévue", job_link(scan), False
+              if not publish or publish["run_attempt"] < max(scan["run_attempt"], dast["run_attempt"]):
+                  return "Publication non confirmée", job_link(gate), False
+              control = job_link(publish)
+              steps = {step["name"]: step["conclusion"] for step in publish["steps"]}
+              if steps.get("Publier et vérifier le manifeste par son empreinte") != "success":
+                  return "Publication non confirmée", control, False
+              smoke = steps.get("Vérifier l’image récupérée depuis GHCR")
+              if smoke == "success":
+                  if publish["conclusion"] != "success":
+                      return "Publiée et vérifiée · job à examiner", control, True
+                  return "Publiée et vérifiée", control, True
+              if smoke == "failure":
+                  return "Publiée · contrôle fonctionnel en échec", control, True
+              return "Publiée · contrôle fonctionnel non confirmé", control, True
+
+          def registry_link(name, published):
+              package = f'{repository.split("/")[1].lower()}/{name}'
+              url = f"{repo_url}/pkgs/container/{quote(package, safe='')}"
+              if published:
+                  return f"[Voir l’image sur GHCR]({url})"
+              try:
+                  with urlopen(Request(url, method="HEAD"), timeout=5):
+                      return f"[Voir les versions déjà publiées]({url})"
+              except OSError:
+                  return "Fiche publique indisponible"
+
+          def vulnerability_counts(app):
+              attempt = image_job(app, "Trivy et SBOM").get("run_attempt")
+              artifact = f'image-{app}-{os.environ["GITHUB_SHA"]}-{attempt}'
+              report = runner_temp / "security-reports" / artifact / "eligibility.json"
+              if not report.is_file():
+                  return {}
+              try:
+                  return {
+                      row["image"]: row for row in json.loads(report.read_text())["images"]
+                      if all(type(row[key]) is int and row[key] >= 0 for key in ("high", "critical"))
+                  }
+              except (ValueError, KeyError, TypeError, OSError):
+                  print(f"::warning::Rapport Trivy incomplet pour {app}.")
+                  return {}
+
+          rows = ["", "### Images GHCR", "",
+                  "| Image | Résultat de cette exécution | Élevées | Critiques | Registre GHCR | Contrôle CI |",
+                  "| --- | --- | ---: | ---: | --- | --- |"]
+          for app in projects:
+              status, control, published = image_delivery(app)
+              counts = vulnerability_counts(app)
+              for name in packages[app]:
+                  report = counts.get("postgres" if name == "workshop-postgres" else app, {})
+                  delivery = status
+                  if status == "Publiée et vérifiée":
+                      delivery = ("Publiée, testée et attestée" if name in attested
+                                  else "Publiée · HTTP réussi · attestation non confirmée")
+                  rows.append(f"| `{name}` | {delivery} | {report.get('high', '—')} | {report.get('critical', '—')} | "
+                              f"{registry_link(name, published)} | {control} |")
+          table = "\n".join(rows)
+          print(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table, file=summary)
+
+      - name: Afficher les releases sémantiques
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          projects = [project["app"] for project in json.loads(os.environ["PROJECTS"])]
+          runner_temp = Path(os.environ["RUNNER_TEMP"])
+          jobs = json.loads((runner_temp / "ci-jobs.json").read_text())
+
+          release_records = {}
+          for release_file in (runner_temp / "semantic-releases").rglob("release-result.json"):
+              try:
+                  record = json.loads(release_file.read_text())
+                  if record["applicationId"] in projects:
+                      release_records[record["applicationId"]] = record
+              except (ValueError, KeyError, TypeError, OSError):
+                  print(f"::warning::Résultat de release invalide : {release_file}")
+
+          release_states = {
+              "released": "Publiée",
+              "already-released": "Déjà publiée",
+              "no-change": "Aucune version requise",
+              "superseded": "Remplacée par une révision plus récente",
+          }
+          rows = ["", "### Releases sémantiques", "",
+                  "| Application | État | Version | Preuve |", "| --- | --- | --- | --- |"]
+          for app in projects:
+              record = release_records.get(app)
+              job = jobs.get(f"Livraison / {app} / Release sémantique", {})
+              control = f'[Voir le contrôle CI]({job.get("html_url", os.environ["RUN_URL"])})'
+              if record:
+                  state_label = release_states.get(record.get("state"), "Incomplète")
+                  version = record.get("version") or "—"
+                  proof = (f'[{record["tag"]}]({record["url"]})' if record.get("url") else control)
+              elif os.environ["PUBLISH_EXPECTED"] == "true":
+                  state_label, version, proof = "Non confirmée", "—", control
+              else:
+                  state_label, version, proof = "Non prévue", "—", "—"
+              rows.append(f"| `{app}` | {state_label} | {version} | {proof} |")
+          table = "\n".join(rows)
+          print(table)
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(table, file=summary)
