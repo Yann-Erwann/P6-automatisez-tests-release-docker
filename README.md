@@ -257,7 +257,7 @@ Les tests applicatifs, la validation de la CI et les analyses de sources démarr
 
 | Contrôle | Ce qu’il examine |
 | --- | --- |
-| CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. Chaque analyse dispose de `security-events: read` pour consulter l’API CodeQL. La politique évalue le rapport SARIF avant son envoi par le job de publication des rapports. |
+| CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. Chaque analyse utilise un worktree Git temporaire du commit testé et dispose de `security-events: read` pour consulter l’API CodeQL. La politique évalue le rapport SARIF avant son envoi par le job de publication des rapports. |
 | OSV-Scanner | Dépendances du verrou npm, du moteur de release et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
 | Gitleaks | Historique Git accessible depuis le commit qualifié. Le manifeste historique qui contient uniquement le nom de compte PostgreSQL fait l’objet d’un [faux positif documenté](adr/0005-controler-la-publication-des-images.md). Toute autre détection bloque la publication. Le rapport SARIF partagé indique la règle et l’emplacement des alertes. |
 | Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
