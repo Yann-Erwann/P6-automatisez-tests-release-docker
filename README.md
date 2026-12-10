@@ -229,12 +229,13 @@ Le lanceur écrit les rapports JUnit XML sous `.artifacts/test-results/`, dans `
 
 ### Vérifier les tests dans GitHub Actions
 
-À chaque push et à chaque ouverture ou mise à jour de pull request, le workflow **Tests** lance deux jobs en parallèle. Chacun copie son application dans le dossier temporaire du runner et appelle directement ses outils. [Workflow GitHub Actions](.github/workflows/ci.yml)
+À chaque push et à chaque ouverture ou mise à jour de pull request, le job **Tests / Moteur de release** vérifie l’outillage de publication en parallèle des suites applicatives. Chaque job applicatif copie son projet dans le dossier temporaire du runner et appelle directement ses outils. Un échec de l’un de ces contrôles bloque la qualification des images. [Workflow GitHub Actions](.github/workflows/tests.yml)
 
 | Job | Commandes de test | Fichiers qui déterminent la clé du cache de dépendances |
 | --- | --- | --- |
 | `Tests / angular` | `npm ci` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
 | `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
+| `Tests / Moteur de release` | `npm ci` puis `npm test` avec Node.js 26.15.0 | `release/package-lock.json` |
 
 Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le job final **Bilan CI** regroupe les tableaux **Tests**, **Sécurité** et **Images GHCR** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
 
@@ -249,7 +250,7 @@ Les tests et les analyses de sources commencent en parallèle. Après les tests,
 | Contrôle | Ce qu’il examine |
 | --- | --- |
 | CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. La politique évalue les résultats SARIF. |
-| OSV-Scanner | Dépendances du verrou npm et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
+| OSV-Scanner | Dépendances du verrou npm, du moteur de release et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
 | Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
 | zizmor et actionlint | Sécurité des workflows GitHub Actions et validité de leur configuration. |
 | Trivy, images | Paquets des images OCI, inventaire CycloneDX et occurrences élevées et critiques par image. |
@@ -292,8 +293,25 @@ cosign verify --certificate-identity "https://github.com/$workflow@refs/heads/ma
 
 Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Le workflow **Réanalyser les images publiées** retrouve les images du dernier push réussi sur la branche par défaut. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, il charge les bases Trivy du jour, analyse les digests du registre et conserve les compteurs, les rapports et la référence de publication. Une nouvelle alerte élevée ou critique fait échouer la surveillance. Le job vérifie également que la provenance relie le digest au commit de la livraison. Une image historique sans attestation est analysée puis signalée comme non vérifiée. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
 
-### Release à réaliser
+### Produire les releases sémantiques
 
-Le job de release devra utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
+Après la publication, la recette et les attestations d’un push qualifié sur `main`, le job **Release sémantique** exécute le moteur officiel `@semantic-release/core` 1.0.0 avec Node.js 26.15.0 et le plugin de la mission `@semantic-release/github` 12.0.11. Cette pile explicite applique SemVer 2.0.0 sans installer le profil de publication npm inutilisé. Olympic et Workshop possèdent des historiques indépendants : `olympic-v<version>` et `workshop-v<version>`. Le plugin attribue un commit à Olympic lorsqu’il touche `front/` ou `docker/olympic/`, et à Workshop lorsqu’il touche `back/` ou `docker/workshop/`.
+
+`feat` produit une version mineure, `fix` ou `perf` un correctif et `BREAKING CHANGE` une version majeure. Les autres types ne publient pas seuls une application. Comme aucun tag historique n’existe, la première release réelle de chaque application sera `1.0.0`. Cette valeur remplace dans les actifs de packaging les versions de starter `0.1.3` et `0.2.4`, sans écrire dans les originaux.
+
+Chaque GitHub Release contient son changelog, le ou les SBOM CycloneDX, `release-metadata.json` et une copie de `package.json` et `package-lock.json`, ou de `build.gradle`, portant la version calculée. Le même numéro est ajouté dans GHCR au digest déjà qualifié. Workshop applique ce tag à l’API et à PostgreSQL. Un tag existant est réutilisé seulement s’il désigne ce digest ; toute collision bloque la release. [Décision de version](adr/0006-versionner-independamment-les-applications.md) · [Configuration](release/)
+
+Lors d’une relance, le moteur ne considère pas la release comme terminée sur la seule présence du tag Git. Il contrôle aussi l’état GitHub, les actifs obligatoires, leurs empreintes et versions, puis les tags GHCR. Une release partielle ou un tag placé sur une histoire divergente bloque la reprise pour éviter d’afficher une preuve incomplète comme publiée.
+
+Pour vérifier localement le moteur sans publier :
+
+```bash
+cd release
+mise exec node@26.15.0 -- npm ci --ignore-scripts --no-audit --no-fund
+mise exec node@26.15.0 -- npm audit signatures
+mise exec node@26.15.0 -- npm test
+```
+
+La configuration locale et un dry-run ne prouvent pas la publication. Après fusion, ouvrir les deux releases, comparer leur SHA et leurs actifs aux artefacts de qualification, puis relire dans GHCR les tags `1.0.0` par digest. Le livrable final reste un TXT ou PDF donnant accès aux deux applications industrialisées.
 
 Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)

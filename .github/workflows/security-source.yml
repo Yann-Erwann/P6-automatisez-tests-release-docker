@@ -202,6 +202,68 @@ jobs:
           path: ${{ runner.temp }}/reports/
           if-no-files-found: error
 
+  osv-release:
+    name: OSV-Scanner / release-tooling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: *checkout
+      - uses: ./.github/actions/source-tool
+        with:
+          tool: osv-scanner
+      - name: Vérifier le verrou du moteur de release
+        run: >-
+          jq -e '.lockfileVersion >= 3 and
+          (.packages["node_modules/@semantic-release/core"].version == "1.0.0") and
+          (.packages["node_modules/@semantic-release/github"].version == "12.0.11") and
+          (.packages["node_modules/semantic-release"] == null) and
+          (.packages["node_modules/@semantic-release/npm"] == null)'
+          release/package-lock.json > /dev/null
+      - name: Examiner les dépendances du moteur de release
+        run: |
+          set -euo pipefail
+          : > "$RUNNER_TEMP/osv-config.toml"
+          status=0
+          "$RUNNER_TEMP/source-tools/osv-scanner" scan source --config "$RUNNER_TEMP/osv-config.toml" \
+            --format sarif --output-file "$RUNNER_TEMP/reports/osv.sarif" \
+            --lockfile release/package-lock.json || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]]
+          jq -e --argjson status "$status" '(.runs | length > 0) and
+            (([.runs[].results[]?] | length > 0) == ($status == 1))' \
+            "$RUNNER_TEMP/reports/osv.sarif" > /dev/null
+      - name: Rattacher le rapport au verrou du dépôt
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          source = Path("release/package-lock.json")
+          expected = source.resolve().as_uri()
+          report = Path(os.environ["RUNNER_TEMP"]) / "reports" / "osv.sarif"
+          data = json.loads(report.read_text())
+          for run in data["runs"]:
+              locations = [item["location"] for item in run.get("artifacts", [])]
+              for finding in run["results"]:
+                  locations.extend(item["physicalLocation"]["artifactLocation"] for item in finding["locations"])
+              for location in locations:
+                  if location["uri"] != expected:
+                      raise SystemExit("Chemin inattendu dans le rapport OSV du moteur de release.")
+                  location["uri"] = source.as_posix()
+          report.write_text(json.dumps(data))
+      - name: Appliquer la politique OSV (CVSS ≥ 7)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: osv-score
+      - name: Conserver le rapport OSV du moteur de release
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-osv-release-tooling-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
   trivy:
     name: Trivy / ${{ matrix.check }}
     runs-on: ubuntu-24.04
@@ -354,7 +416,7 @@ jobs:
 
   code-scanning:
     name: Transmettre les SARIF à Code Scanning
-    needs: [codeql, osv, trivy, zizmor, actionlint]
+    needs: [codeql, osv, osv-release, trivy, zizmor, actionlint]
     if: >-
       ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}

@@ -7,8 +7,7 @@
 | [ADR-0003 · Qualifier les images avant publication](0003-qualifier-les-images-avant-publication.md) | GHCR retenu pour les candidates qualifiées de la branche par défaut. |
 | [ADR-0004 · Corriger le runtime de Workshop et qualifier PostgreSQL avec l’API](0004-corriger-le-runtime-workshop.md) | Spring Boot 4 et PostgreSQL 17 avec un binaire `gosu` recompilé. La qualification porte sur les deux digests. |
 | [ADR-0005 · Contrôler la publication des images](0005-controler-la-publication-des-images.md) | Contrôles de sources et de candidates, décision de publication et preuves par digest. |
-
-La stratégie de release reste ouverte.
+| [ADR-0006 · Versionner indépendamment les deux applications](0006-versionner-independamment-les-applications.md) | Deux releases sémantiques indépendantes sont configurées ; la première exécution sur GitHub reste à vérifier. |
 
 ## Cadre fixé par la mission
 
@@ -20,11 +19,7 @@ GitHub Actions est retenu pour `CI-001`. À l’étape `CI-002`, vérifier les d
 
 ## Version et déclenchement des releases
 
-Pour `REL-001` et `REL-002`, le starter Angular déclare `0.1.3` et le projet Java `0.2.4`. Avant la première release, rapprocher ces valeurs des éventuels tags et releases de chaque application pour établir le point de départ de son historique. [Manifeste Angular](../front/package.json) · [Manifeste Gradle](../back/build.gradle)
-
-- **Cycle de version.** Des versions indépendantes permettent de publier un correctif Angular sans changer la version Java. Si les applications partagent un dépôt, préciser comment attribuer les commits et distinguer leurs tags. Une version commune simplifie l’identification d’une livraison groupée, mais oblige à définir une première version compatible avec les deux historiques et à synchroniser les manifestes. Le besoin de livrer chaque application à son propre rythme départage ces options.
-- **Déclenchement.** Un lancement manuel permet de choisir le moment de publication d’une révision testée. Un lancement automatique après fusion réduit le délai entre un changement publiable et sa release. Dans les deux cas, vérifier pour chaque application la concordance entre commits retenus, changelog, version du manifeste et tag de l’image.
-- **Reprise.** Si une publication est interrompue, comparer le SHA testé, la release, la version du manifeste et le digest de l’image déjà publiée. Si seule l’étiquette de version de cette image manque, la reprise peut l’ajouter au digest vérifié en conservant la version calculée. Un tag existant qui pointe vers un autre digest demande d’identifier la révision effectivement livrée avant toute modification.
+Au 10 décembre 2026, le dépôt GitHub compte zéro tag Git et zéro GitHub Release. Le workflow configure désormais deux historiques indépendants et une première version `1.0.0`, mais `REL-001` et `REL-002` restent à vérifier sur GitHub après fusion. Les manifestes fournis `0.1.3` et `0.2.4` restent intacts ; leurs copies versionnées sont jointes aux releases. [Décision](0006-versionner-independamment-les-applications.md) · [Tags Git](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/tags) · [Releases GitHub](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/releases)
 
 ## Consigner un choix
 

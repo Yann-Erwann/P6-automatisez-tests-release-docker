@@ -66,7 +66,7 @@ jobs:
       matrix: *matrix
     uses: ./.github/workflows/release.yml
     permissions:
-      contents: read
+      contents: write
       packages: write
       attestations: write
       id-token: write
@@ -115,6 +115,14 @@ jobs:
         with:
           pattern: image-*
           path: ${{ runner.temp }}/security-reports
+
+      - name: Lire les résultats des releases de cette exécution
+        if: needs.release.result != 'skipped'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: semantic-release-*-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/semantic-releases
 
       - name: Afficher les contrôles de sécurité et les images
         shell: python
@@ -232,6 +240,8 @@ jobs:
                   add_check(control, app, jobs.get(f"Sécurité des sources / {tool} / {app}"))
               add_check("Images et SBOM · Trivy / CycloneDX", app, image_job(app, "Trivy et SBOM"))
               add_check("DAST · ZAP passif", app, image_job(app, "DAST ZAP passif / ZAP passif"))
+          add_check("SCA · OSV-Scanner", "Moteur de release",
+                    jobs.get("Sécurité des sources / OSV-Scanner / release-tooling"))
           for name in ("Trivy / secrets", "Trivy / infrastructure", "zizmor", "actionlint"):
               add_check(name, "Dépôt", jobs.get(f"Sécurité des sources / {name}"))
           for app in projects:
@@ -266,6 +276,32 @@ jobs:
                                   else "Publiée · HTTP réussi · attestation non confirmée")
                   rows.append(f"| `{name}` | {delivery} | {report.get('high', '—')} | {report.get('critical', '—')} | "
                               f"{registry_link(name, published)} | {control} |")
+          release_records = {}
+          release_root = Path(os.environ["RUNNER_TEMP"]) / "semantic-releases"
+          if release_root.is_dir():
+              for release_file in release_root.rglob("release-result.json"):
+                  try:
+                      record = json.loads(release_file.read_text())
+                      if record["applicationId"] in projects:
+                          release_records[record["applicationId"]] = record
+                  except (ValueError, KeyError, TypeError, OSError):
+                      print(f"::warning::Résultat de release invalide : {release_file}")
+          release_states = {"released": "Publiée", "already-released": "Déjà publiée",
+                            "no-change": "Aucune version requise", "superseded": "Remplacée par une révision plus récente"}
+          rows.extend(["", "### Releases sémantiques", "",
+                       "| Application | État | Version | Preuve |", "| --- | --- | --- | --- |"])
+          for app in projects:
+              record = release_records.get(app)
+              job = jobs.get(f"Livraison / {app} / Release sémantique", {})
+              if record:
+                  state_label = release_states.get(record.get("state"), "Incomplète")
+                  version = record.get("version") or "—"
+                  proof = (f'[{record["tag"]}]({record["url"]})' if record.get("url") else job_link(job))
+              elif os.environ["PUBLISH_EXPECTED"] == "true":
+                  state_label, version, proof = "Non confirmée", "—", job_link(job)
+              else:
+                  state_label, version, proof = "Non prévue", "—", "—"
+              rows.append(f"| `{app}` | {state_label} | {version} | {proof} |")
           table = "\n".join(rows)
           print(table)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
