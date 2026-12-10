@@ -16,6 +16,9 @@ jobs:
     name: CodeQL / ${{ matrix.app }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    permissions:
+      contents: read
+      security-events: read
     strategy:
       fail-fast: false
       matrix: &projects
@@ -27,13 +30,20 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Copier la révision à analyser
+      - name: Préparer le worktree temporaire pour CodeQL
+        id: source
         env:
           PROJECT: ${{ matrix.path }}
         run: |
           set -euo pipefail
-          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/reports"
-          git archive HEAD -- "$PROJECT" | tar -xf - -C "$RUNNER_TEMP/source"
+          source_tree="$RUNNER_TEMP/source"
+          prefix=$(git -C "$PROJECT" rev-parse --show-prefix)
+          git worktree add --detach --no-checkout "$source_tree" HEAD
+          if [[ -n "$prefix" ]]; then
+            git -C "$source_tree" sparse-checkout set --no-cone "/$prefix"
+          fi
+          git -C "$source_tree" checkout --detach HEAD
+          mkdir "$RUNNER_TEMP/reports"
           printf 'CodeQL %s\n' 'action v4.39.6' > "$RUNNER_TEMP/reports/tool.txt"
 
       - name: Installer le JDK 21 pour Workshop
