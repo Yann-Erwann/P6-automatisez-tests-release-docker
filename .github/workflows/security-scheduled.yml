@@ -77,20 +77,35 @@ jobs:
           postgres-digest: ${{ steps.published.outputs.postgres }}
           reports: ${{ runner.temp }}/reports
 
-      - name: Vérifier la provenance du digest analysé
+      - name: Installer Cosign
+        id: cosign
         if: ${{ !cancelled() && steps.published.outcome == 'success' }}
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Vérifier la signature Cosign et la provenance SLSA
+        if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          workflow="$GITHUB_REPOSITORY/.github/workflows/release.yml"
+          ref="refs/heads/$DEFAULT_BRANCH"
+          failed=0
           for record in "$RUNNER_TEMP"/reports/*.publication.json; do
             read -r name digest commit < <(jq -r '[.image,.digest,.commit] | @tsv' "$record")
-            gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest" --bundle-from-oci \
-              --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-              --signer-digest "$commit" --source-digest "$commit" --source-ref "refs/heads/$DEFAULT_BRANCH" \
-              --predicate-type https://slsa.dev/provenance/v1
+            subject="ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest"
+            cosign verify --certificate-identity "$GITHUB_SERVER_URL/$workflow@$ref" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              --certificate-github-workflow-sha "$commit" "$subject" || failed=1
+            gh attestation verify "oci://$subject" --bundle-from-oci \
+              --repo "$GITHUB_REPOSITORY" --signer-workflow "$workflow" \
+              --signer-digest "$commit" --source-digest "$commit" --source-ref "$ref" \
+              --predicate-type https://slsa.dev/provenance/v1 || failed=1
           done
+          exit "$failed"
 
       - name: Conserver les rapports de surveillance
         if: ${{ !cancelled() }}

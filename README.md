@@ -291,7 +291,7 @@ cosign verify --certificate-identity "https://github.com/$workflow@refs/heads/ma
   --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$COMMIT" "$IMAGE"
 ```
 
-Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Le workflow **Réanalyser les images publiées** retrouve les images du dernier push réussi sur la branche par défaut. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, il charge les bases Trivy du jour, analyse les digests du registre et conserve les compteurs, les rapports et la référence de publication. Une nouvelle alerte élevée ou critique fait échouer la surveillance. Le job vérifie également que la provenance relie le digest au commit de la livraison. Une image historique sans attestation est analysée puis signalée comme non vérifiée. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
+Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, le workflow **Réanalyser les images publiées** retrouve les trois images du dernier push réussi sur la branche par défaut et les analyse par digest avec les bases Trivy du jour. Pour chaque digest, il vérifie dans GHCR la signature Cosign et l’attestation de provenance SLSA du workflow et du commit de publication. Une preuve absente ou invalide, ou une vulnérabilité élevée ou critique, fait échouer la surveillance. Les rapports et les références de publication sont conservés dans les artefacts du run. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
 
 ### Produire les releases sémantiques
 
