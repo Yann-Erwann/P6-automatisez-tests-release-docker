@@ -22,10 +22,19 @@ seule si un conteneur doit les lire.
 
 Depuis la racine, vérifier avant un commit que l’index correspond à la révision
 de référence des starters et que la copie de travail est propre sur ces chemins.
-Les caches ignorés par Git échappent à ce contrôle, d’où les builds en copie.
+La référence du 10 décembre 2026 intègre les seuls correctifs de dépendances
+autorisés dans `front/package.json`, `front/package-lock.json` et
+`back/build.gradle`. Tous les autres fichiers des starters ont été comparés
+à la livraison initiale. La référence ci-dessous désigne ce même commit dans
+les deux formats Git du projet. Les caches ignorés échappent à ce contrôle,
+d’où les builds en copie.
 
 ```bash
-git diff --cached --exit-code 9512b8b -- front/ back/ &&
+case "$(git rev-parse --show-object-format)" in
+  sha1)   reference=3b72d68b75093c9e6fae97e058ad94ae031300c0 ;;
+  sha256) reference=6b148438e73eb541f919466f34012875c926886948201247b0ea3464e07196c5 ;;
+esac
+git diff --cached --exit-code "$reference" -- front/ back/ &&
 git diff --exit-code -- front/ back/ &&
 ajouts=$(git ls-files --others --exclude-standard -- front/ back/) &&
 test -z "$ajouts"
