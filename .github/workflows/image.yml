@@ -9,6 +9,13 @@ on:
       project-path:
         type: string
         required: true
+    outputs:
+      angular:
+        description: Candidate Olympic qualifiée
+        value: ${{ jobs.qualified.outputs.angular }}
+      spring-boot:
+        description: Candidats API et PostgreSQL qualifiés
+        value: ${{ jobs.qualified.outputs.spring-boot }}
 
 permissions:
   contents: read
@@ -51,7 +58,7 @@ jobs:
           esac
           test -n "$version"
           docker buildx create --use --driver docker-container
-          mkdir "$RUNNER_TEMP/candidates" "$RUNNER_TEMP/reports"
+          mkdir "$RUNNER_TEMP/candidates"
           build_image() {
             local name=$1 version=$2 context=$3 file=$4 report=$5
             local layout="$RUNNER_TEMP/layout-$name" archive="$RUNNER_TEMP/candidates/$name.tar"
@@ -70,11 +77,11 @@ jobs:
             test "$(docker image inspect --format '{{.Id}}' "$name:p6-ci")" = "$config"
             jq -n --arg app "$name" --arg version "$version" --arg sha "$GITHUB_SHA" --arg digest "$digest" \
               '{application:$app, version:$version, commit:$sha, platform:"linux/amd64", digest:$digest}' \
-              > "$RUNNER_TEMP/reports/$report.json"
+              > "$RUNNER_TEMP/candidates/$report.json"
           }
 
           build_image "$image" "$version" "$PROJECT_PATH" "docker/$recipe/Dockerfile" candidate
-          printf 'image-name=%s\ndigest=%s\n' "$image" "$(jq -er .digest "$RUNNER_TEMP/reports/candidate.json")" >> "$GITHUB_OUTPUT"
+          printf 'image-name=%s\ndigest=%s\n' "$image" "$(jq -er .digest "$RUNNER_TEMP/candidates/candidate.json")" >> "$GITHUB_OUTPUT"
           if [[ "$APP" == spring-boot ]]; then
             db=$(WORKSHOP_DB_ADMIN_PASSWORD_FILE=/dev/null WORKSHOP_DB_APP_PASSWORD_FILE=/dev/null \
               docker compose -f docker/workshop/docker-compose.yml config --format json | jq -ec '.services.db')
@@ -82,8 +89,18 @@ jobs:
             pg_context=$(jq -er '.build.context' <<< "$db")
             pg_file=$(jq -er '.build.dockerfile' <<< "$db")
             build_image workshop-postgres "$pg_version" "$pg_context" "$pg_context/$pg_file" postgres-candidate
-            printf 'postgres-digest=%s\n' "$(jq -er .digest "$RUNNER_TEMP/reports/postgres-candidate.json")" >> "$GITHUB_OUTPUT"
+            printf 'postgres-digest=%s\n' "$(jq -er .digest "$RUNNER_TEMP/candidates/postgres-candidate.json")" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Transmettre les archives OCI et leurs manifestes
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
 
       - name: Vérifier les données servies par la candidate
         uses: ./.github/actions/smoke-image
@@ -93,25 +110,93 @@ jobs:
           image: ${{ steps.build.outputs.image-name }}:p6-ci
           postgres-image: workshop-postgres:p6-ci
 
+  scan:
+    name: Trivy et SBOM
+    outputs:
+      reports: ${{ steps.reports.outputs.artifact-id }}
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    env:
+      UPLOAD_SARIF: >-
+        ${{ github.actor != 'dependabot[bot]' && (github.event_name == 'push' ||
+        github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - name: Récupérer l’action de scan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Télécharger les archives OCI construites
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidates
+
+      - name: Vérifier les manifestes avant le scan
+        env:
+          APP: ${{ inputs.app }}
+          IMAGE_NAME: ${{ needs.build.outputs.image-name }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          POSTGRES_DIGEST: ${{ needs.build.outputs.postgres-digest }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/reports"
+          cp "$RUNNER_TEMP"/candidates/*candidate.json "$RUNNER_TEMP/reports/"
+          restore() {
+            local name=$1 expected=$2 report=$3 layout="$RUNNER_TEMP/layout-$1" actual
+            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
+            jq -e --arg name "$name" --arg digest "$expected" --arg sha "$GITHUB_SHA" \
+              '.application == $name and .digest == $digest and .commit == $sha and .platform == "linux/amd64"' \
+              "$RUNNER_TEMP/reports/$report.json" > /dev/null
+            mkdir "$layout"
+            tar -xf "$RUNNER_TEMP/candidates/$name.tar" -C "$layout"
+            actual=$(skopeo inspect --raw "oci:$layout" | sha256sum)
+            test "sha256:${actual%% *}" = "$expected"
+          }
+          restore "$IMAGE_NAME" "$DIGEST" candidate
+          if [[ "$APP" == spring-boot ]]; then restore workshop-postgres "$POSTGRES_DIGEST" postgres-candidate; fi
+
       - name: Produire le SBOM et examiner les vulnérabilités
         id: scan
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: ./.github/actions/scan-image
         with:
           app: ${{ inputs.app }}
-          layout: ${{ runner.temp }}/layout-${{ steps.build.outputs.image-name }}
+          layout: ${{ runner.temp }}/layout-${{ needs.build.outputs.image-name }}
           postgres-layout: ${{ runner.temp }}/layout-workshop-postgres
-          postgres-digest: ${{ steps.build.outputs.postgres-digest }}
-          digest: ${{ steps.build.outputs.digest }}
+          postgres-digest: ${{ needs.build.outputs.postgres-digest }}
+          digest: ${{ needs.build.outputs.digest }}
           reports: ${{ runner.temp }}/reports
 
       - name: Joindre les preuves à cette exécution
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        id: reports
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: image-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/reports/
           if-no-files-found: error
+
+      - name: Publier le SARIF Trivy de l’application
+        if: ${{ !cancelled() && env.UPLOAD_SARIF == 'true' && steps.scan.outputs.app-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.app-sarif }}
+          category: trivy-image-${{ inputs.app }}
+
+      - name: Publier le SARIF Trivy de PostgreSQL
+        if: ${{ !cancelled() && env.UPLOAD_SARIF == 'true' && steps.scan.outputs.postgres-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.postgres-sarif }}
+          category: trivy-image-postgres
 
       - name: Décider de la publication
         env:
@@ -122,106 +207,43 @@ jobs:
             exit 1
           fi
 
-      - name: Transmettre la candidate qualifiée
-        id: candidate
-        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: oci-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/candidates/*.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-
-  publish:
-    name: Publier sur GHCR
+  dast:
+    name: DAST ZAP passif
     needs: build
-    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency: ghcr-${{ inputs.app }}-${{ github.ref }}-${{ github.sha }}
+    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
     permissions:
       contents: read
-      packages: write
+    uses: ./.github/workflows/security-dast.yml
+    with:
+      app: ${{ inputs.app }}
+      project-path: ${{ inputs.project-path }}
+      artifact-id: ${{ needs.build.outputs.artifact }}
+      image-name: ${{ needs.build.outputs.image-name }}
+      digest: ${{ needs.build.outputs.digest }}
+      postgres-digest: ${{ needs.build.outputs.postgres-digest }}
+
+  qualified:
+    name: Confirmer la qualification
+    needs: [build, scan, dast]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      angular: ${{ inputs.app == 'angular' && steps.result.outputs.candidate || '' }}
+      spring-boot: ${{ inputs.app == 'spring-boot' && steps.result.outputs.candidate || '' }}
     steps:
-      - name: Récupérer la recette de l’image publiée
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Récupérer la candidate qualifiée
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
-          merge-multiple: true
-          path: ${{ runner.temp }}/qualified
-
-      - name: Publier et vérifier le manifeste par son empreinte
+      - name: Réunir les références qualifiées
+        id: result
         env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          IMAGE_NAME: ${{ needs.build.outputs.image-name }}
-          EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
-          POSTGRES_DIGEST: ${{ needs.build.outputs.postgres-digest }}
           APP: ${{ inputs.app }}
+          ARCHIVE: ${{ needs.build.outputs.artifact }}
+          REPORTS: ${{ needs.scan.outputs.reports }}
+          NAME: ${{ needs.build.outputs.image-name }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          POSTGRES: ${{ needs.build.outputs.postgres-digest }}
         run: |
           set -euo pipefail
-          branch=$(printf '%s' "$GITHUB_REF_NAME" | LC_ALL=C tr -cs 'a-zA-Z0-9._-' '-' | cut -c1-60)
-          tag="b-$branch-$GITHUB_SHA"
-          printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
-          packages=("$IMAGE_NAME")
-          declare -A digests=(["$IMAGE_NAME"]="$EXPECTED_DIGEST")
-          if [[ "$APP" == spring-boot ]]; then
-            packages=(workshop-postgres "$IMAGE_NAME")
-            digests[workshop-postgres]="$POSTGRES_DIGEST"
-          fi
-          check_manifest() {
-            local expected=$1 file=$2 sum
-            sum=$(sha256sum "$file")
-            if [[ "sha256:${sum%% *}" != "$expected" ]]; then
-              echo "::error::Le manifeste $file diffère du digest qualifié $expected."
-              return 1
-            fi
-          }
-
-          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
-          missing=()
-          for name in "${packages[@]}"; do
-            expected=${digests[$name]}
-            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
-            layout="$RUNNER_TEMP/publish-$name"
-            mkdir "$layout"
-            tar -xf "$RUNNER_TEMP/qualified/$name.tar" -C "$layout"
-            skopeo inspect --raw "oci:$layout" > "$RUNNER_TEMP/$name.local"
-            check_manifest "$expected" "$RUNNER_TEMP/$name.local"
-
-            target="docker://$registry/$name:$tag"
-            if skopeo inspect --raw "$target" > "$RUNNER_TEMP/$name.remote" 2> "$RUNNER_TEMP/registry-error"; then
-              check_manifest "$expected" "$RUNNER_TEMP/$name.remote"
-            elif grep -Eiq 'manifest unknown|name unknown' "$RUNNER_TEMP/registry-error"; then
-              missing+=("$name")
-            else
-              cat "$RUNNER_TEMP/registry-error" >&2
-              exit 1
-            fi
-          done
-
-          for name in "${missing[@]}"; do
-            skopeo copy --preserve-digests "oci:$RUNNER_TEMP/publish-$name" "docker://$registry/$name:$tag"
-          done
-          for name in "${packages[@]}"; do
-            image="$registry/$name"
-            expected=${digests[$name]}
-            skopeo inspect --raw "docker://$image:$tag" > "$RUNNER_TEMP/$name.remote"
-            check_manifest "$expected" "$RUNNER_TEMP/$name.remote"
-            skopeo copy "docker://$image@$expected" "docker-daemon:$name:p6-published"
-            printf 'Image publiée : `%s:%s`\n\nRéférence vérifiée : `%s@%s`\n\n' \
-              "$image" "$tag" "$image" "$expected" >> "$GITHUB_STEP_SUMMARY"
-          done
-
-      - name: Vérifier l’image récupérée depuis GHCR
-        uses: ./.github/actions/smoke-image
-        with:
-          app: ${{ inputs.app }}
-          project-path: ${{ inputs.project-path }}
-          image: ${{ needs.build.outputs.image-name }}:p6-published
-          postgres-image: workshop-postgres:p6-published
+          [[ "$ARCHIVE" =~ ^[0-9]+$ && "$REPORTS" =~ ^[0-9]+$ ]]
+          candidate=$(jq -nc --arg app "$APP" --arg commit "$GITHUB_SHA" --arg archive "$ARCHIVE" \
+            --arg reports "$REPORTS" --arg name "$NAME" --arg digest "$DIGEST" --arg postgres "$POSTGRES" \
+            '{app:$app, commit:$commit, archive:$archive, reports:$reports, name:$name, digest:$digest, postgres:$postgres}')
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"

@@ -1,0 +1,120 @@
+name: Réanalyser les images publiées
+
+on:
+  schedule:
+    - cron: '27 5 * * 1'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Surveillance Trivy / ${{ matrix.app }}
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include: >-
+          ${{ fromJSON(vars.CI_TEST_PROJECTS ||
+          '[{"app":"angular","path":"front"},{"app":"spring-boot","path":"back"}]') }}
+    steps:
+      - name: Récupérer l’action de scan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Retrouver les digests de la dernière livraison réussie
+        id: published
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          APP: ${{ matrix.app }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/reports"
+          run=$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch="$DEFAULT_BRANCH" -f event=push -f status=success -F per_page=1 --jq '.workflow_runs[0]')
+          sha=$(jq -er .head_sha <<< "$run")
+          branch=$(printf '%s' "$DEFAULT_BRANCH" | LC_ALL=C tr -cs 'a-zA-Z0-9._-' '-' | cut -c1-60)
+          tag="b-$branch-$sha"
+          printf '%s' "$GH_TOKEN" | docker login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          pull_image() {
+            local name=$1 output=$2 registry="ghcr.io/${GITHUB_REPOSITORY,,}" digest local_digest
+            digest=$(skopeo inspect --raw "docker://$registry/$name:$tag" | sha256sum)
+            digest="sha256:${digest%% *}"
+            skopeo copy --preserve-digests "docker://$registry/$name@$digest" "oci:$RUNNER_TEMP/$output"
+            local_digest=$(skopeo inspect --raw "oci:$RUNNER_TEMP/$output" | sha256sum)
+            test "$digest" = "sha256:${local_digest%% *}"
+            printf '%s=%s\n' "$output" "$digest" >> "$GITHUB_OUTPUT"
+            jq -n --arg name "$name" --arg digest "$digest" --arg tag "$tag" --argjson run "$run" \
+              '{image:$name, digest:$digest, tag:$tag, commit:$run.head_sha, publication:$run.html_url}' \
+              > "$RUNNER_TEMP/reports/$name.publication.json"
+          }
+          case "$APP" in
+            angular) pull_image olympic-games application ;;
+            spring-boot)
+              pull_image workshop-organizer application
+              pull_image workshop-postgres postgres
+              ;;
+            *) exit 1 ;;
+          esac
+
+      - name: Réanalyser les images par digest avec les bases actuelles
+        id: scan
+        uses: ./.github/actions/scan-image
+        with:
+          app: ${{ matrix.app }}
+          layout: ${{ runner.temp }}/application
+          digest: ${{ steps.published.outputs.application }}
+          postgres-layout: ${{ runner.temp }}/postgres
+          postgres-digest: ${{ steps.published.outputs.postgres }}
+          reports: ${{ runner.temp }}/reports
+
+      - name: Vérifier la provenance du digest analysé
+        if: ${{ !cancelled() && steps.published.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          for record in "$RUNNER_TEMP"/reports/*.publication.json; do
+            read -r name digest commit < <(jq -r '[.image,.digest,.commit] | @tsv' "$record")
+            gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest" --bundle-from-oci \
+              --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+              --source-digest "$commit" --source-ref "refs/heads/$DEFAULT_BRANCH" \
+              --predicate-type https://slsa.dev/provenance/v1
+          done
+
+      - name: Conserver les rapports de surveillance
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: surveillance-${{ matrix.app }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+      - name: Envoyer les résultats applicatifs à Code Scanning
+        if: ${{ !cancelled() && steps.scan.outputs.app-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.app-sarif }}
+          category: surveillance-${{ matrix.app }}
+
+      - name: Envoyer les résultats PostgreSQL à Code Scanning
+        if: ${{ !cancelled() && steps.scan.outputs.postgres-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.postgres-sarif }}
+          category: surveillance-postgres
+
+      - name: Appliquer le seuil aux vulnérabilités des images publiées
+        env:
+          ELIGIBLE: ${{ steps.scan.outputs.eligible }}
+        run: test "$ELIGIBLE" = true
