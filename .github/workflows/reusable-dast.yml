@@ -1,0 +1,115 @@
+name: Vérifier les réponses HTTP avec ZAP
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Identifiant de la matrice, angular ou spring-boot.
+        type: string
+        required: true
+      project-path:
+        description: Chemin du projet depuis la racine du dépôt.
+        type: string
+        required: true
+      artifact-id:
+        description: Identifiant de l’artefact contenant les archives OCI de cette construction.
+        type: string
+        required: true
+      image-name:
+        type: string
+        required: true
+      digest:
+        description: Empreinte du manifeste OCI de l’application.
+        type: string
+        required: true
+      postgres-digest:
+        description: Empreinte du manifeste PostgreSQL pour Workshop.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  passive:
+    name: ZAP passif
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      APP: ${{ inputs.app }}
+      IMAGE_NAME: ${{ inputs.image-name }}
+      DIGEST: ${{ inputs.digest }}
+      POSTGRES_DIGEST: ${{ inputs.postgres-digest }}
+      ZAP_IMAGE: ghcr.io/zaproxy/zaproxy:bare@sha256:e9421ba95e28b0a901738be36ef3bc5697844185b839e1ae12ff1089a85821bc
+    steps:
+      - name: Initialiser le rapport DAST
+        run: |
+          mkdir "$RUNNER_TEMP/dast"
+          jq -n --arg app "$APP" --arg digest "$DIGEST" --arg db "$POSTGRES_DIGEST" --arg scanner "$ZAP_IMAGE" \
+            '{application:$app, manifest:$digest, postgresManifest:$db, scanner:$scanner, complete:false, startedAt:(now | todateiso8601)}' \
+            > "$RUNNER_TEMP/dast/result.json"
+
+      - name: Récupérer la configuration Compose
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer les candidates du build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ inputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidates
+
+      - name: Vérifier et charger les images OCI
+        run: |
+          set -euo pipefail
+          case "$APP:$IMAGE_NAME" in
+            angular:olympic-games|spring-boot:workshop-organizer) ;;
+            *) exit 1 ;;
+          esac
+
+          load_candidate() {
+            local name=$1 expected=$2 metadata=$3 layout="$RUNNER_TEMP/layout-$1"
+            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
+            local candidate="$RUNNER_TEMP/candidates/$metadata.json"
+            jq -e --arg app "$name" --arg commit "$GITHUB_SHA" --arg digest "$expected" \
+              '.application == $app and .commit == $commit and .digest == $digest and .platform == "linux/amd64"' "$candidate" > /dev/null
+            cp "$candidate" "$RUNNER_TEMP/dast/$metadata.json"
+            mkdir "$layout"
+            tar -xf "$RUNNER_TEMP/candidates/$name.tar" -C "$layout"
+            skopeo inspect --raw "oci:$layout" > "$layout/manifest"
+            printf '%s  %s\n' "${expected#sha256:}" "$layout/manifest" | sha256sum --check
+            local config
+            config=$(jq -er '.config.digest' "$layout/manifest")
+            skopeo copy "oci:$layout" "docker-daemon:$name:p6-dast"
+            test "$(docker image inspect --format '{{.Id}}' "$name:p6-dast")" = "$config"
+          }
+
+          load_candidate "$IMAGE_NAME" "$DIGEST" candidate
+          if [[ "$APP" == spring-boot ]]; then
+            load_candidate workshop-postgres "$POSTGRES_DIGEST" postgres-candidate
+          fi
+
+      - name: Observer le trafic de recette dans le réseau interne
+        env:
+          PROJECT_PATH: ${{ inputs.project-path }}
+        run: bash .github/scripts/security/zap-passive.sh
+
+      - name: Conserver le rapport DAST
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dast-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/dast/
+          if-no-files-found: warn
+
+      - name: Appliquer la politique DAST
+        run: |
+          jq -e '.complete == true and .high == 0' "$RUNNER_TEMP/dast/result.json" > /dev/null || {
+            echo '::error::Le contrôle DAST doit être complet et compter zéro alerte High.'
+            exit 1
+          }

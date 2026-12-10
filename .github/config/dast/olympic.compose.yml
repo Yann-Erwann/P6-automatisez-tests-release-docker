@@ -1,0 +1,9 @@
+services:
+  web:
+    image: olympic-games:p6-dast
+    build: !reset null
+    ports: !reset []
+
+networks:
+  default:
+    internal: true

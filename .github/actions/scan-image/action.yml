@@ -54,13 +54,13 @@ runs:
           "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$archive"
         printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$tools/$archive" | sha256sum --check
         tar -xzf "$tools/$archive" -C "$tools" trivy
-        "$TRIVY" --config='' image --no-progress --timeout 15m --download-db-only
+        "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" image --timeout 15m --download-db-only
         cp "$TRIVY_CACHE_DIR/db/metadata.json" "$REPORTS/trivy-db.json"
         if [[ "$APP" == spring-boot ]]; then
-          "$TRIVY" --config='' image --no-progress --timeout 15m --download-java-db-only
+          "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" image --timeout 15m --download-java-db-only
           cp "$TRIVY_CACHE_DIR/java-db/metadata.json" "$REPORTS/trivy-java-db.json"
         fi
-        "$TRIVY" --config='' version --format json > "$REPORTS/trivy-version.json"
+        "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" version --format json > "$REPORTS/trivy-version.json"
 
     - name: Scanner les composants des images livrées
       id: images
@@ -77,18 +77,18 @@ runs:
       run: |
         set -euo pipefail
         scan() {
-          local name=$1 manifest=$2 layout=$3 config
+          local name=$1 manifest=$2 oci_layout=$3 config
           [[ "$manifest" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
-          config=$(jq -er '.config.digest' "$layout/blobs/sha256/${manifest#sha256:}")
+          config=$(jq -er '.config.digest' "$oci_layout/blobs/sha256/${manifest#sha256:}")
           local report="$REPORTS/$name.trivy.json"
           jq -n --arg manifest "$manifest" --arg config "$config" --arg source "oci@$manifest" \
             '{manifestDigest:$manifest, configDigest:$config, source:$source, platform:"linux/amd64", scannedAt:(now | todateiso8601)}' \
             > "$REPORTS/$name.image.json"
-          "$TRIVY" --config='' image --platform linux/amd64 --scanners vuln --list-all-pkgs --ignorefile '' \
-            --skip-db-update --skip-java-db-update --offline-scan --no-progress --disable-telemetry \
-            --timeout 15m --format json --output "$report" --input "$layout@$manifest"
-          "$TRIVY" --config='' convert --format cyclonedx --output "$REPORTS/$name.cdx.json" "$report"
-          "$TRIVY" --config='' convert --format sarif --output "$REPORTS/$name.sarif" "$report"
+          "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" image --platform linux/amd64 --scanners vuln --list-all-pkgs \
+            --skip-db-update --skip-java-db-update --offline-scan --disable-telemetry \
+            --timeout 15m --output "$report" --input "$oci_layout@$manifest"
+          "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" convert --format cyclonedx --output "$REPORTS/$name.cdx.json" "$report"
+          "$TRIVY" --config "$GITHUB_WORKSPACE/.github/config/trivy.yaml" convert --format sarif --output "$REPORTS/$name.sarif" "$report"
 
           jq -e --arg name "$name" --arg config "$config" '
             def os_packages: any(.Results[]?; .Class == "os-pkgs" and (.Packages | length > 0));

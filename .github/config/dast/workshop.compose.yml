@@ -1,0 +1,16 @@
+services:
+  app:
+    image: workshop-organizer:p6-dast
+    build: !reset null
+    ports: !reset []
+  db:
+    image: workshop-postgres:p6-dast
+    build: !reset null
+
+networks:
+  default:
+    internal: true
+
+configs:
+  starter_schema:
+    file: ${DAST_SCHEMA:?}

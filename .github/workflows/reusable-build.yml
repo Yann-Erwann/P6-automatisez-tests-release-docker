@@ -1,0 +1,89 @@
+name: Construire les candidates OCI
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Identifiant de la matrice, angular ou spring-boot.
+        type: string
+        required: true
+      project-path:
+        description: Chemin du projet depuis la racine du dépôt.
+        type: string
+        required: true
+    outputs:
+      digest:
+        description: Empreinte du manifeste de l’application
+        value: ${{ jobs.build.outputs.digest }}
+      postgres-digest:
+        description: Empreinte du manifeste PostgreSQL pour Workshop
+        value: ${{ jobs.build.outputs.postgres-digest }}
+      artifact:
+        description: Identifiant de l’artefact contenant les archives OCI
+        value: ${{ jobs.build.outputs.artifact }}
+      image-name:
+        description: Nom local de la candidate applicative
+        value: ${{ jobs.build.outputs.image-name }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Construire et vérifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      postgres-digest: ${{ steps.postgres.outputs.digest }}
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
+      image-name: ${{ steps.build.outputs.image-name }}
+    steps:
+      - name: Récupérer les sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier l’application à construire
+        env:
+          APP: ${{ inputs.app }}
+        run: |
+          if [[ "$APP" != angular && "$APP" != spring-boot ]]; then
+            echo "Projet inconnu : $APP" >&2
+            exit 1
+          fi
+
+      - name: Préparer le constructeur OCI
+        uses: ./.github/actions/setup-docker
+
+      - name: Construire la candidate linux/amd64
+        id: build
+        uses: ./.github/actions/build-candidate
+        with:
+          component: ${{ inputs.app }}
+          project-path: ${{ inputs.project-path }}
+
+      - name: Construire la candidate PostgreSQL linux/amd64
+        id: postgres
+        if: inputs.app == 'spring-boot'
+        uses: ./.github/actions/build-candidate
+        with:
+          component: postgres
+
+      - name: Transmettre les archives OCI et leurs manifestes
+        id: candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidates/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+      - name: Vérifier les données servies par la candidate
+        uses: ./.github/actions/smoke-image
+        with:
+          app: ${{ inputs.app }}
+          project-path: ${{ inputs.project-path }}
+          image: ${{ steps.build.outputs.image-name }}:p6-ci
+          postgres-image: workshop-postgres:p6-ci

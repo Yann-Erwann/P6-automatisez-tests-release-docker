@@ -1,0 +1,7 @@
+# Chemins GET envoyés au proxy ZAP en mode safe sur le réseau Compose interne.
+paths:
+  angular:
+    - /
+    - /assets/mock/olympic.json
+  spring-boot:
+    - /api/workshops
