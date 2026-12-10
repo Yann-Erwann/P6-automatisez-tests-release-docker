@@ -1,5 +1,10 @@
 {
     "java.compile.nullAnalysis.mode": "automatic",
+    "remote.forwardOnOpen": true,
+    "remote.portsAttributes": {
+        "80": { "label": "Olympic" },
+        "8080": { "label": "Workshop" }
+    },
     "files.readonlyInclude": {
         "front": true,
         "front/**": true,

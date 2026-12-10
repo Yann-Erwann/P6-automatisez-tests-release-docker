@@ -16,7 +16,11 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/workshopsdb
       SPRING_DATASOURCE_USERNAME: workshops_user
       SPRING_CONFIG_IMPORT: configtree:/run/secrets/
+      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/opt/workshop/swagger/,classpath:/META-INF/resources/,classpath:/resources/,classpath:/static/,classpath:/public/
       SPRING_JPA_HIBERNATE_DDL_AUTO: validate
+    configs:
+      - source: workshop_openapi
+        target: /opt/workshop/swagger/openapi.yaml
     secrets:
       - source: app_password
         target: spring.datasource.password
@@ -70,6 +74,8 @@ secrets:
     file: ${WORKSHOP_DB_APP_PASSWORD_FILE:?Supply the absolute path of the Workshop application password file}
 
 configs:
+  workshop_openapi:
+    file: ./openapi.yaml
   starter_schema:
     file: ../../back/db/00001_0.0.0_init_create.sql
   workshop_init:
