@@ -38,6 +38,8 @@ JS
 SH
 
 FROM nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849
+RUN apk add --no-cache --upgrade \
+    'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'
 COPY nginx/nginx.conf /etc/nginx/nginx.conf
 COPY --from=build /workspace/dist/olympic-games-starter/browser/ /app/
 COPY --from=build /workspace/bundle-metadata/ /usr/share/olympic/bundle-metadata/

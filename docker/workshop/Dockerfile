@@ -7,6 +7,10 @@ COPY src/main/resources/ src/main/resources/
 RUN --mount=type=tmpfs,target=/root/.gradle sh gradlew --no-daemon bootWar
 
 FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
+RUN apt-get update --error-on=any \
+    && DEBIAN_FRONTEND=noninteractive apt-get satisfy -y --no-install-recommends \
+        'libc6 (>= 2.39-0ubuntu8.13)' 'libc-bin (>= 2.39-0ubuntu8.13)' 'locales (>= 2.39-0ubuntu8.13)' \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /workspace/build/libs/*.war /app/workshop-organizer.war
 USER 10001:10001
