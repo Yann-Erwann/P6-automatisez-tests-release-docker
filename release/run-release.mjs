@@ -73,7 +73,7 @@ async function githubRelease(tag, environment) {
   const response = await fetch(url, {
     headers: {
       accept: 'application/vnd.github+json',
-      authorization: `Bearer ${environment.GH_TOKEN}`,
+      authorization: `Bearer ${environment.GITHUB_TOKEN}`,
       'x-github-api-version': '2022-11-28'
     }
   });
@@ -95,7 +95,7 @@ async function githubAsset(asset, environment) {
   const response = await fetch(asset.url, {
     headers: {
       accept: 'application/octet-stream',
-      authorization: `Bearer ${environment.GH_TOKEN}`,
+      authorization: `Bearer ${environment.GITHUB_TOKEN}`,
       'x-github-api-version': '2022-11-28'
     }
   });
