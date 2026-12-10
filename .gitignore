@@ -1,2 +1,3 @@
 /test-results/
 /.artifacts/test-results/
+/release/node_modules/
