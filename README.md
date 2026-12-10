@@ -219,11 +219,11 @@ Le rapport du verrou npm couvre également les outils de développement. Pour id
 Depuis la racine, utiliser Python 3.9 ou ultérieur sous Linux ou macOS. Pour Olympic, installer Chrome ou Chromium et sélectionner Node avec npm. Si le navigateur est installé hors du `PATH`, définir `CHROME_BIN` avec le chemin de son exécutable. Pour Workshop, sélectionner un JDK 21. Le wrapper fourni télécharge Gradle et les tests de services utilisent des repositories simulés.
 
 ```bash
-mise exec node@22.23.5 -- python3 tools/testing/run-tests.py front
-mise exec java@temurin-21.0.13.1+2.0.LTS -- python3 tools/testing/run-tests.py back
+mise exec node@22.23.5 -- python3 .github/scripts/tests/run-tests.py front
+mise exec java@temurin-21.0.13.1+2.0.LTS -- python3 .github/scripts/tests/run-tests.py back
 ```
 
-Le [lanceur](tools/testing/run-tests.py) détecte Angular ou Spring Boot dans le dossier passé en argument, ou dans le dossier courant si on omet cet argument. Il vérifie les outils et travaille sur une copie sous `/tmp`. Pour choisir un autre emplacement, définir `TMPDIR` avec un dossier existant hors du dépôt et du projet testé. Pour Angular, il installe les dépendances du verrou avec `npm ci` puis lance `npm test`. Pour Java, il lance la tâche `test` du wrapper Gradle.
+Le [lanceur](.github/scripts/tests/run-tests.py) détecte Angular ou Spring Boot dans le dossier passé en argument, ou dans le dossier courant si on omet cet argument. Il vérifie les outils et travaille sur une copie sous `/tmp`. Pour choisir un autre emplacement, définir `TMPDIR` avec un dossier existant hors du dépôt et du projet testé. Pour Angular, il installe les dépendances du verrou avec `npm ci` puis lance `npm test`. Pour Java, il lance la tâche `test` du wrapper Gradle.
 
 Le lanceur écrit les rapports JUnit XML sous `.artifacts/test-results/`, dans `angular/` ou `spring-boot/` selon la suite. Git ignore ces résultats locaux. Chaque exécution efface les anciens XML de la suite sélectionnée. Une assertion en échec produit un rapport frais et un code de sortie non nul. Une dépendance manquante interrompt le lancement avec un diagnostic. Le code zéro confirme que la commande a réussi et qu’au moins un cas de test figure dans les rapports.
 
