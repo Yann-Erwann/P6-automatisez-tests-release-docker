@@ -10,6 +10,12 @@ inputs:
   digest:
     description: Empreinte du manifeste linux/amd64 de la candidate
     required: true
+  postgres-layout:
+    description: Répertoire OCI de la base testée avec Workshop
+    required: false
+  postgres-digest:
+    description: Empreinte du manifeste PostgreSQL testé avec Workshop
+    required: false
   reports:
     description: Répertoire de destination des rapports hors du dépôt
     required: true
@@ -56,21 +62,23 @@ runs:
       env:
         APP: ${{ inputs.app }}
         LAYOUT: ${{ inputs.layout }}
+        POSTGRES_LAYOUT: ${{ inputs.postgres-layout }}
+        POSTGRES_DIGEST: ${{ inputs.postgres-digest }}
         DIGEST: ${{ inputs.digest }}
         REPORTS: ${{ inputs.reports }}
       run: |
         set -euo pipefail
-        [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
         scan() {
-          local name=$1 manifest=$2 config=$3 source=$4
-          shift 4
+          local name=$1 manifest=$2 layout=$3 config
+          [[ "$manifest" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+          config=$(jq -er '.config.digest' "$layout/blobs/sha256/${manifest#sha256:}")
           local report="$REPORTS/$name.trivy.json"
-          jq -n --arg manifest "$manifest" --arg config "$config" --arg source "$source" \
+          jq -n --arg manifest "$manifest" --arg config "$config" --arg source "oci@$manifest" \
             '{manifestDigest:$manifest, configDigest:$config, source:$source, platform:"linux/amd64", scannedAt:(now | todateiso8601)}' \
             > "$REPORTS/$name.image.json"
           trivy --config='' image --platform linux/amd64 --scanners vuln --list-all-pkgs --ignorefile '' \
             --skip-db-update --skip-java-db-update --offline-scan --no-progress --disable-telemetry \
-            --timeout 15m --format json --output "$report" "$@"
+            --timeout 15m --format json --output "$report" --input "$layout@$manifest"
           trivy --config='' convert --format cyclonedx --output "$REPORTS/$name.cdx.json" "$report"
 
           jq -e --arg name "$name" --arg config "$config" '
@@ -82,7 +90,9 @@ runs:
               (.FilePath // "") | startswith("app/workshop-organizer.war/WEB-INF/lib/"));
             def postgres_packages:
               any(.Results[]?; .Type == "alpine" and (.Packages | length > 0)) and
-              any(.Results[]?; .Type == "gobinary" and .Target == "usr/local/bin/gosu" and (.Packages | length > 0));
+              any(.Results[]?; .Type == "gobinary" and .Target == "usr/local/bin/gosu" and
+                any(.Packages[]?; .Name == "stdlib" and (.Version | length > 0)) and
+                any(.Packages[]?; .Name == "github.com/tianon/gosu"));
             .Metadata.ImageID == $config and .Metadata.ImageConfig.os == "linux" and
             .Metadata.ImageConfig.architecture == "amd64" and os_packages and
             (if $name == "angular" then angular_packages elif $name == "spring-boot" then war_packages
@@ -90,21 +100,9 @@ runs:
           ' "$report" > /dev/null || { echo "Image ou couverture de paquets inattendue pour $name." >&2; return 1; }
         }
 
-        config=$(jq -er '.config.digest' "$LAYOUT/blobs/sha256/${DIGEST#sha256:}")
-        scan "$APP" "$DIGEST" "$config" "oci@$DIGEST" --input "$LAYOUT@$DIGEST"
+        scan "$APP" "$DIGEST" "$LAYOUT"
         if [[ "$APP" == spring-boot ]]; then
-          postgres=$(WORKSHOP_DB_ADMIN_PASSWORD_FILE=/dev/null WORKSHOP_DB_APP_PASSWORD_FILE=/dev/null \
-            docker compose -f "$GITHUB_WORKSPACE/docker/workshop/docker-compose.yml" config --format json |
-            jq -er '.services.db.image | select(test("@sha256:[a-f0-9]{64}$"))')
-          docker buildx imagetools inspect --raw "$postgres" > "$REPORTS/postgres-index.json"
-          pg_digest=${postgres##*@}
-          if jq -e 'has("manifests")' "$REPORTS/postgres-index.json" > /dev/null; then
-            pg_digest=$(jq -er '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64")] |
-              select(length == 1) | .[0].digest' "$REPORTS/postgres-index.json")
-          fi
-          pg_image="${postgres%@*}@$pg_digest"
-          pg_config=$(docker buildx imagetools inspect --raw "$pg_image" | jq -er '.config.digest')
-          scan postgres "$pg_digest" "$pg_config" "$postgres" --image-src remote "$pg_image"
+          scan postgres "$POSTGRES_DIGEST" "$POSTGRES_LAYOUT"
         fi
 
     - name: Évaluer le seuil de publication

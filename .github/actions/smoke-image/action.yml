@@ -10,6 +10,9 @@ inputs:
   image:
     description: Tag local de l’image candidate déjà chargée
     required: true
+  postgres-image:
+    description: Tag local de l’image PostgreSQL associée à Workshop
+    required: false
 runs:
   using: composite
   steps:
@@ -19,6 +22,7 @@ runs:
         APP: ${{ inputs.app }}
         PROJECT_PATH: ${{ inputs.project-path }}
         CANDIDATE_IMAGE: ${{ inputs.image }}
+        POSTGRES_IMAGE: ${{ inputs.postgres-image }}
         OLYMPIC_PORT: '0'
         WORKSHOP_PORT: '0'
       run: |
@@ -65,6 +69,9 @@ runs:
         if [[ "$APP" == spring-boot ]]; then
           export SMOKE_SCHEMA="$starter/db/00001_0.0.0_init_create.sql"
           cat >> "$scratch/override.yml" <<'YAML'
+          db:
+            image: ${POSTGRES_IMAGE:?}
+            build: !reset null
         configs:
           starter_schema:
             file: ${SMOKE_SCHEMA:?}
@@ -82,4 +89,9 @@ runs:
           cmp -- "$starter/src/assets/mock/olympic.json" "$scratch/response"
         else
           jq -e 'type == "array" and any(.[]; .name == "Workshop 1")' "$scratch/response" > /dev/null
+          curl --fail --silent --show-error --max-time 10 --output "$scratch/created" \
+            --json '{"name":"Atelier CI","notions":[{"name":"Docker"}]}' "http://$address$endpoint"
+          id=$(jq -er '.id | select(type == "number" and . > 0)' "$scratch/created")
+          curl --fail --silent --show-error --max-time 10 "http://$address$endpoint/$id" |
+            jq -e --argjson id "$id" '.id == $id and .name == "Atelier CI" and any(.notions[]; .name == "Docker")' > /dev/null
         fi

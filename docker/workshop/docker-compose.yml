@@ -28,7 +28,11 @@ services:
       start_period: 60s
 
   db:
-    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+    image: workshop-postgres:17.12
+    pull_policy: never
+    build:
+      context: .
+      dockerfile: postgres.Dockerfile
     environment:
       POSTGRES_DB: workshopsdb
       POSTGRES_USER: postgres

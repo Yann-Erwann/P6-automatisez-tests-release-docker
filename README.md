@@ -11,13 +11,13 @@ Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications ind�
 
 Les cinq tests Angular et les deux tests de services Java ont réussi en copie isolée. Les deux images ont ensuite été construites et démarrées. Dans Chromium, Nginx a servi les cinq pays du JSON fourni. Un atelier créé depuis l’API conteneurisée a été relu par HTTP et directement dans PostgreSQL 13.23. Les commandes de construction figurent [ci-dessous](#construire-les-deux-images).
 
-Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans ont relevé des alertes critiques dans l’image Java et dans l’utilitaire `gosu` de l’image PostgreSQL. Leur traitement reste ouvert avant publication. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
+Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans initiaux ont relevé des alertes critiques dans le WAR et dans `gosu`. Le workflow qualifie désormais Spring Boot 4 avec la base PostgreSQL corrigée et conserve le résultat pour chaque commit. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
 GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, le job de publication peut transférer une image qualifiée vers GHCR. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/image.yml)
 
 ## Démarrer avec Docker Compose
 
-Exécuter les commandes depuis la racine avec Docker Compose récent, prenant en charge `configs.content` et `up --wait`. Chaque projet peut démarrer seul. Compose construit son image applicative si elle manque localement. Un premier démarrage de Workshop télécharge également l’image PostgreSQL épinglée. Les ports hôtes sont publiés sur `127.0.0.1`.
+Exécuter les commandes depuis la racine avec Docker Compose récent, prenant en charge `configs.content` et `up --wait`. Chaque projet peut démarrer seul. Compose construit son image applicative si elle manque localement. Un premier démarrage de Workshop construit aussi `workshop-postgres:17.12` à partir de la base officielle épinglée. Après une mise à jour des Dockerfiles, ajouter `--build` à `up -d --wait` pour reconstruire les images locales. Les ports hôtes sont publiés sur `127.0.0.1`.
 
 ### Olympic
 
@@ -127,15 +127,16 @@ copie_back=$(mktemp -d /tmp/p6-workshops.XXXXXXXX) && (
 )
 ```
 
-Les tests de services simulent les repositories. Pour vérifier le trajet HTTP jusqu’à la base, lancer ensuite l’API avec un PostgreSQL de recette. Dans le Compose fourni, l’adresse `db:5432` est interne au réseau des conteneurs. Pour un `bootRun` sur l’hôte, cet exemple démarre une instance temporaire du même PostgreSQL 13 sur le port local 15432, avec son propre stockage. Dans le terminal où `copie_back` est définie, choisir un mot de passe pour cet essai.
+Les tests de services simulent les repositories. Pour vérifier le trajet HTTP jusqu’à la base, lancer ensuite l’API avec un PostgreSQL de recette. Dans le Compose fourni, l’adresse `db:5432` est interne au réseau des conteneurs. Pour un `bootRun` sur l’hôte, cet exemple démarre une instance temporaire de PostgreSQL 17 sur le port local 15432, avec son propre stockage. Dans le terminal où `copie_back` est définie, choisir un mot de passe pour cet essai.
 
 ```bash
+docker build -f docker/workshop/postgres.Dockerfile -t workshop-postgres:17.12 docker/workshop
 read -rs -p 'Mot de passe PostgreSQL de recette : ' SPRING_DATASOURCE_PASSWORD
 printf '\n'
 export SPRING_DATASOURCE_PASSWORD
 db_recette=$(POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" docker run --detach --rm \
   --publish 127.0.0.1:15432:5432 --env POSTGRES_DB=workshopsdb \
-  --env POSTGRES_USER=workshops_user --env POSTGRES_PASSWORD postgres:13)
+  --env POSTGRES_USER=workshops_user --env POSTGRES_PASSWORD workshop-postgres:17.12)
 docker exec "$db_recette" pg_isready -h 127.0.0.1 -U workshops_user -d workshopsdb
 ```
 
@@ -233,15 +234,15 @@ Pour réutiliser le même YAML dans un dépôt où une seule application se trou
 
 ### Qualifier et publier les images sur GHCR
 
-Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` par application. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 » dans PostgreSQL. Pour réutiliser cette CI dans un dépôt mono-application, conserver les deux workflows, les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
+Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` pour Olympic et deux pour Workshop, une pour l’API et une pour PostgreSQL. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 », créer un atelier lié à la notion « Docker » et le relire par son identifiant. Pour réutiliser cette CI dans un dépôt mono-application, conserver les deux workflows, les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
 
-Dans **Actions → Tests**, télécharger l’artefact `image-<application>-<sha>-<tentative>`. Le fichier `candidate.json` identifie la version, le commit et le digest du manifeste. Les fichiers `*.cdx.json` contiennent les SBOM CycloneDX et les fichiers `*.trivy.json` les rapports de vulnérabilités. L’image Olympic embarque hors du répertoire web les manifestes npm des bibliothèques présentes dans les chunks livrés. Le scan Workshop couvre les JAR du WAR et analyse aussi l’image PostgreSQL épinglée. Les métadonnées des bases Trivy datent l’analyse.
+Dans **Actions → Tests**, télécharger l’artefact `image-<application>-<sha>-<tentative>`. Le fichier `candidate.json` identifie la version, le commit et le digest du manifeste applicatif. Pour Workshop, `postgres-candidate.json` identifie la base testée dans la même recette. Les fichiers `*.cdx.json` contiennent les SBOM CycloneDX et les fichiers `*.trivy.json` les rapports de vulnérabilités. L’image Olympic embarque hors du répertoire web les manifestes npm des bibliothèques présentes dans les chunks livrés. Le scan Workshop couvre les JAR du WAR, les paquets Alpine de la base et la bibliothèque standard Go intégrée dans `gosu`. Les métadonnées des bases Trivy datent l’analyse.
 
-Le résultat `eligibility.json` compte les alertes élevées et critiques. Une occurrence dans l’une de ces catégories suspend la publication de la candidate concernée. Un scan incomplet ou une recette HTTP en échec bloque également le transfert. Sur un push qualifié de la branche par défaut, ouvrir le résumé **Publier sur GHCR** pour retrouver le tag `b-<branche>-<sha>` et la référence `ghcr.io/<propriétaire>/<dépôt>/<application>@sha256:…`. Le nom d’application dans GHCR est `olympic-games` ou `workshop-organizer`. [Décision et contrôles](adr/0003-qualifier-les-images-avant-publication.md)
+Le résultat `eligibility.json` compte les alertes élevées et critiques. Une occurrence dans l’une de ces catégories suspend la publication de la candidate concernée. Un scan incomplet ou une recette HTTP en échec bloque également le transfert. Sur un push qualifié de la branche par défaut, ouvrir le résumé **Publier sur GHCR** pour retrouver le tag `b-<branche>-<sha>` et la référence `ghcr.io/<propriétaire>/<dépôt>/<application>@sha256:…`. GHCR reçoit le paquet `olympic-games` pour Olympic et les paquets `workshop-organizer` et `workshop-postgres` pour Workshop. [Décision et contrôles](adr/0003-qualifier-les-images-avant-publication.md)
 
 Le scan du WAR ne qualifie pas toutes les bibliothèques internes du JavaScript précompilé de Swagger UI ni tous les avis propres à la JRE. Le scan d’exécution Olympic couvre les paquets système et npm livrés au navigateur. Les outils de compilation restent à examiner sur le verrou npm.
 
-La candidate qualifiée est conservée un jour pour le transfert. Après ce délai, une relance complète refait la qualification. Un tag existant avec le même digest peut être réutilisé. Un digest différent sur ce tag suspend la publication. Le job recharge depuis GHCR l’image identifiée par digest et répète sa recette HTTP.
+La candidate qualifiée est conservée un jour pour le transfert. Après ce délai, une relance complète refait la qualification. Un tag existant avec le même digest peut être réutilisé. Un digest différent sur ce tag suspend la publication. Le job vérifie tous les tags de la candidate avant le premier transfert. En cas d’interruption entre deux copies, une relance réutilise le digest déjà publié et transfère le paquet manquant. Il recharge ensuite les images depuis GHCR par digest et répète la recette HTTP.
 
 ### Release à réaliser
 
