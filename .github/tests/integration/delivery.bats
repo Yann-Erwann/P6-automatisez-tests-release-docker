@@ -54,3 +54,31 @@ for (const projects of [[olympic, workshop], [workshop], [olympic]]) {
 }
 NODE
 }
+
+@test "la recette ZAP Olympic observe les lectures, le fichier absent et la limite de corps Nginx" {
+  local plan="$BATS_TEST_DIRNAME/../../config/zap.yaml"
+  yq -o=json '.requests.angular' "$plan" | jq -e '
+    def covers($method; $path; $status):
+      any(.[]; .method == $method and .path == $path and .status == $status);
+    def post_size($bytes; $status):
+      any(.[]; .method == "POST" and .path == "/index.html" and .bytes == $bytes and .status == $status);
+    covers("GET"; "/"; 200) and covers("GET"; "/assets/mock/olympic.json"; 200) and
+    any(.[]; .method == "GET" and (.path | endswith(".json")) and .status == 404) and
+    post_size(1048576; 405) and post_size(1048577; 413)'
+}
+
+@test "la recette ZAP Workshop observe les opérations OpenAPI, les erreurs et la borne int32" {
+  local plan="$BATS_TEST_DIRNAME/../../config/zap.yaml"
+  local spec="$BATS_TEST_DIRNAME/../../../docker/workshop/openapi.yaml"
+  yq -o=json '.paths' "$spec" > "$BATS_TEST_TMPDIR/paths.json"
+  yq -o=json '.requests.spring-boot' "$plan" | jq -e --slurpfile paths "$BATS_TEST_TMPDIR/paths.json" '
+    . as $requests |
+    all($paths[0] | to_entries[] as $route | $route.value | to_entries[] |
+        select(.value.operationId) | {path: ("/api" + $route.key), method: (.key | ascii_upcase)};
+        . as $operation | any($requests[];
+          (.path | split("?")[0]) == $operation.path and .method == $operation.method and .status == 200)) and
+    any(.[]; .method == "POST" and .path == "/api/workshops" and .body == "" and .status == 400) and
+    any(.[]; .method == "POST" and .path == "/api/notions" and .mediaType == "text/plain" and .status == 415) and
+    any(.[]; .method == "GET" and .path == "/api/workshops?limit=2147483647" and .status == 200) and
+    any(.[]; .method == "GET" and .path == "/api/workshops?limit=2147483648" and .status == 400)'
+}

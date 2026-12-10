@@ -1,7 +1,25 @@
-# Chemins GET envoyés au proxy ZAP en mode safe sur le réseau Compose interne.
-paths:
+# Parcours de recette envoyés par le proxy passif sur le réseau Compose interne.
+requests:
   angular:
-    - /
-    - /assets/mock/olympic.json
+    - {method: GET, path: /, status: 200}
+    - {method: GET, path: /assets/mock/olympic.json, status: 200}
+    - {method: GET, path: /assets/mock/absent.json, status: 404}
+    # À la limite Nginx, le fichier statique refuse POST. Au-delà, Nginx refuse la taille du corps.
+    - {method: POST, path: /index.html, status: 405, bytes: 1048576}
+    - {method: POST, path: /index.html, status: 413, bytes: 1048577}
   spring-boot:
-    - /api/workshops
+    - {method: GET, path: /index.html, status: 200}
+    - {method: GET, path: /openapi.yaml, status: 200}
+    - {method: GET, path: /api/notions, status: 200}
+    - {method: POST, path: /api/notions, status: 200, body: {name: Notion de recette}}
+    - {method: GET, path: /api/workshops, status: 200}
+    - method: POST
+      path: /api/workshops
+      status: 200
+      body: {name: Atelier de recette, notions: [{name: Notion de recette}]}
+    - {method: GET, path: '/api/workshops/{workshopId}', status: 200}
+    - {method: GET, path: '/api/workshops?limit=2147483647', status: 200}
+    - {method: GET, path: '/api/workshops?limit=2147483648', status: 400}
+    - {method: GET, path: /api/workshops/inconnu, status: 400}
+    - {method: POST, path: /api/workshops, status: 400, body: ''}
+    - {method: POST, path: /api/notions, status: 415, mediaType: text/plain, body: Notion de recette}

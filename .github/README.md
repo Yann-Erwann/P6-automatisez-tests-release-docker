@@ -33,6 +33,14 @@ Dependabot vérifie chaque semaine les références aux actions dans les workflo
 
 Une fois `CODEOWNERS` présent sur la branche cible, GitHub peut demander une revue à `@Yann-Erwann` pour les PR qui touchent `.github/`. La règle de `main` exige le contrôle **Autoriser la publication** et fixe le nombre d’approbations humaines obligatoires à zéro. Le modèle de PR invite l’auteur à préciser les contrôles exécutés et le point à relire. [CODEOWNERS](CODEOWNERS) · [Modèle de PR](pull_request_template.md) · [Règle de main](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/rules/29189663)
 
+## Vérifier la couverture HTTP de ZAP
+
+L’artefact `dast-<application>-<sha>-<tentative>` contient le parcours attendu (`expected.json`), le trafic relevé par ZAP (`requests.json`) et ses alertes (`alerts.json`). Comparer la méthode, l’URL, le statut HTTP et la taille du corps de requête en octets. Un échange manquant ou différent empêche le job de déclarer l’analyse complète. [Parcours de recette](config/zap.yaml) · [Contrôle des résultats](scripts/security/zap-passive.sh)
+
+Pour Olympic, la recette lit le site et ses données, demande un fichier absent et exerce la limite du corps de requête. À 1 Mio, le fichier statique refuse la méthode POST (405). Un octet de plus déclenche le refus de taille (413). [Limite Nginx](https://nginx.org/en/docs/http/ngx_http_core_module.html#client_max_body_size)
+
+Pour Workshop, ZAP observe les cinq opérations du contrat sur PostgreSQL éphémère, dont la relecture de l’atelier à partir de l’identifiant retourné par le POST. La recette vérifie aussi le corps obligatoire, le type de contenu et la conversion des paramètres, y compris à la borne supérieure de l’entier 32 bits. Le plafond global du corps JSON, les délais, les ressources et HTTPS restent à qualifier sur la cible d’exploitation pour PROD-003. [Contrat HTTP de recette](../docker/workshop/openapi.yaml)
+
 ## Lire le résultat de Gitleaks
 
 Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. Un seul faux positif est reconnu, à la ligne 3 de `back/k8s/secret.yaml` pour la règle `kubernetes-secret-yaml`. Le commit d’origine (`85ca57ab` sur GitHub, `00ebc3a` en local) contient uniquement le nom de compte `postgres` dans la clé `data.username`. Toute autre détection fait échouer le contrôle obligatoire. Pour examiner un échec, ouvrir le rapport SARIF expurgé du job et relever la règle et l’emplacement. [Décision de qualification](../adr/0005-controler-la-publication-des-images.md) · [Contrôle des sources](workflows/reusable-security.yml)
