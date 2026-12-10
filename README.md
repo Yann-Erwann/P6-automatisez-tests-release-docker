@@ -19,6 +19,12 @@ GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les t
 
 Exécuter les commandes depuis la racine avec Docker Compose récent, prenant en charge `configs.content` et `up --wait`. Chaque projet peut démarrer seul. Compose construit son image applicative si elle manque localement. Un premier démarrage de Workshop construit aussi `workshop-postgres:17.12` à partir de la base officielle épinglée. Après une mise à jour des Dockerfiles, ajouter `--build` à `up -d --wait` pour reconstruire les images locales. Les ports hôtes sont publiés sur `127.0.0.1`.
 
+Dans VS Code, ouvrir la palette de commandes et choisir **Tâches : exécuter la tâche**, puis **P6 · Piloter les services Docker**. Sélectionner la cible puis l’action. **Reprendre** réactive un service en pause. **Arrêter** conserve les conteneurs et le volume PostgreSQL pour le prochain démarrage. Pour Workshop, préparer d’abord le fichier `compose.env` décrit ci-dessous.
+
+Après **Démarrer**, **Reprendre** ou **État**, la tâche vérifie le port publié avec `curl` et affiche le lien cliquable si l’application répond HTTP 200. Aux ports par défaut, les liens ouvrent le [site Olympic](http://127.0.0.1/) et la [liste des ateliers Workshop](http://127.0.0.1:8080/api/workshops).
+
+Avec **VS Code Remote SSH**, faire **Ctrl+clic** (⌘+clic sur macOS) sur le lien dans le terminal de la tâche pour l’ouvrir sur son poste via SSH. Dans l’onglet **Ports**, la colonne **Adresse locale** indique le port attribué sur le poste. Si le transfert manque, choisir **Transférer un port** et saisir le port affiché par la tâche. Pour la liste des ateliers, ouvrir `/api/workshops` sur l’adresse locale de Workshop. [Guide VS Code Remote SSH](https://code.visualstudio.com/docs/remote/ssh#_forwarding-a-port-creating-ssh-tunnel)
+
 ### Olympic
 
 ```bash

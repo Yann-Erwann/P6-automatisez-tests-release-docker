@@ -1,0 +1,93 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "P6 · Piloter les services Docker",
+      "type": "shell",
+      "detail": "Gérer Olympic et Workshop avec Docker Compose.",
+      "options": {
+        "cwd": "${workspaceFolder}",
+        "shell": { "executable": "/bin/bash", "args": ["-c"] },
+        "env": {
+          "P6_CIBLE": "${input:cible}",
+          "P6_ACTION": "${input:action}"
+        }
+      },
+      "command": [
+        "set -eu;",
+        "read -r projet service <<< \"$P6_CIBLE\";",
+        "read -r -a action <<< \"$P6_ACTION\";",
+        "projets=(\"$projet\");",
+        "if [[ $projet == tout ]]; then projets=(olympic workshop); fi;",
+        "fichier_env=\"${XDG_CONFIG_HOME:-$HOME/.config}/p6-workshop/compose.env\";",
+        "if [[ $projet != olympic && ! -r $fichier_env ]]; then",
+        "  printf 'Fichier Workshop introuvable ou illisible : %s\\nVoir la section Workshop du README.\\n' \"$fichier_env\" >&2; exit 1;",
+        "fi;",
+        "moteur=(docker);",
+        "ports=();",
+        "if [[ -S /var/run/docker.sock && ! -w /var/run/docker.sock && -z ${DOCKER_HOST:-} && $(docker context show) == default ]]; then",
+        "  moteur=(sudo docker --host unix:///var/run/docker.sock);",
+        "  if [[ -n ${OLYMPIC_PORT:-}${WORKSHOP_PORT:-} ]]; then",
+        "    ports_env=$(mktemp); trap 'rm -f -- \"$ports_env\"' EXIT;",
+        "    for nom in OLYMPIC_PORT WORKSHOP_PORT; do if [[ -n ${!nom:-} ]]; then printf '%s=%s\\n' \"$nom\" \"${!nom}\"; fi; done > \"$ports_env\";",
+        "    ports=(--env-file \"$ports_env\");",
+        "  fi;",
+        "fi;",
+        "for projet in \"${projets[@]}\"; do",
+        "  options=(-f \"docker/$projet/docker-compose.yml\");",
+        "  if [[ -n ${COMPOSE_PROJECT_NAME:-} ]]; then options+=(-p \"$COMPOSE_PROJECT_NAME\"); fi;",
+        "  if [[ $projet == workshop ]]; then options+=(--env-file \"$fichier_env\"); elif [[ -f .env ]]; then options+=(--env-file .env); fi;",
+        "  compose=(\"${moteur[@]}\" compose \"${options[@]}\" \"${ports[@]}\");",
+        "  \"${compose[@]}\" \"${action[@]}\" ${service:+\"$service\"};",
+        "  case ${action[0]} in ps|up|unpause) ;; *) continue ;; esac;",
+        "  if [[ $service == db ]]; then echo 'PostgreSQL utilise le réseau SQL interne de Workshop.'; continue; fi;",
+        "  if [[ $projet == olympic ]]; then",
+        "    nom='Olympic'; service_http=web; port=80; chemin=/;",
+        "  else",
+        "    nom='Workshop'; service_http=app; port=8080; chemin=/api/workshops;",
+        "  fi;",
+        "  if [[ -z $(\"${compose[@]}\" ps --status running -q \"$service_http\") ]]; then continue; fi;",
+        "  if ! adresse=$(\"${compose[@]}\" port \"$service_http\" \"$port\") || [[ -z $adresse ]]; then",
+        "    printf '%s : port HTTP publié introuvable.\\n' \"$nom\" >&2; continue;",
+        "  fi;",
+        "  url=\"http://$adresse$chemin\";",
+        "  if code=$(curl --disable --noproxy '*' --silent --show-error --max-time 4 --retry 2 --retry-connrefused --retry-max-time 6 --output /dev/null --write-out '%{http_code}' \"$url\") && [[ $code == 200 ]]; then",
+        "    printf '%s (HTTP 200) : %s\\n' \"$nom\" \"$url\";",
+        "  else",
+        "    printf '%s : contrôle HTTP en échec sur %s%s (code %s).\\n' \"$nom\" \"$adresse\" \"$chemin\" \"${code:-indisponible}\" >&2;",
+        "  fi;",
+        "done"
+      ],
+      "presentation": { "reveal": "always", "panel": "dedicated", "echo": false, "clear": true },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "cible",
+      "type": "pickString",
+      "description": "Quels services veux-tu piloter ?",
+      "default": "olympic",
+      "options": [
+        { "label": "Olympic · site Nginx", "value": "olympic" },
+        { "label": "Workshop · API et PostgreSQL", "value": "workshop" },
+        { "label": "Workshop · API Spring Boot", "value": "workshop app" },
+        { "label": "Workshop · base PostgreSQL", "value": "workshop db" },
+        { "label": "Olympic et Workshop", "value": "tout" }
+      ]
+    },
+    {
+      "id": "action",
+      "type": "pickString",
+      "description": "Quelle action veux-tu effectuer ?",
+      "default": "ps --all",
+      "options": [
+        { "label": "État · afficher les services et vérifier leurs liens HTTP", "value": "ps --all" },
+        { "label": "Démarrer", "value": "up -d --wait --no-recreate" },
+        { "label": "Mettre en pause", "value": "pause" },
+        { "label": "Reprendre", "value": "unpause" },
+        { "label": "Arrêter", "value": "stop" }
+      ]
+    }
+  ]
+}
