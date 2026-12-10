@@ -10,5 +10,6 @@
         "front/**": true,
         "back": true,
         "back/**": true
-    }
+    },
+    "java.configuration.updateBuildConfiguration": "interactive"
 }

@@ -1,0 +1,25 @@
+{
+  "action": "synchronize",
+  "number": 17,
+  "pull_request": {
+    "number": 17,
+    "head": {
+      "ref": "ci/validate-workflows",
+      "sha": "2222222222222222222222222222222222222222",
+      "repo": {
+        "full_name": "Yann-Erwann/P6-automatisez-tests-release-docker"
+      }
+    },
+    "base": {
+      "ref": "main",
+      "sha": "1111111111111111111111111111111111111111",
+      "repo": {
+        "full_name": "Yann-Erwann/P6-automatisez-tests-release-docker"
+      }
+    }
+  },
+  "repository": {
+    "full_name": "Yann-Erwann/P6-automatisez-tests-release-docker",
+    "default_branch": "main"
+  }
+}

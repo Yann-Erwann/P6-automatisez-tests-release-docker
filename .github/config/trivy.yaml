@@ -1,0 +1,7 @@
+# Paramètres communs des rapports de sources et d’images.
+format: json
+ignorefile: ""
+db:
+  no-progress: true
+secret:
+  config: ""

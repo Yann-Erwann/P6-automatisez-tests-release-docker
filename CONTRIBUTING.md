@@ -42,10 +42,11 @@ ajouts=$(git ls-files --others --exclude-standard -- front/ back/) &&
 test -z "$ajouts"
 ```
 
-Conserver les données, volumes et fichiers d’environnement existants. Le seul
-nouveau script prévu par la mission est le lanceur de tests commun aux deux
-applications, `run-tests.sh` ou `run-tests.py`. Documenter les autres commandes
-dans les README concernés, sans créer de dossier `scripts/`. Garder les secrets,
+Conserver les données, volumes et fichiers d’environnement existants. Le lanceur
+`run-tests.py` est commun aux deux applications. Placer les scripts exécutés
+par la CI dans `.github/scripts/`, classés par responsabilité dans `build/`,
+`tests/`, `security/` et `release/`. Documenter leurs commandes dans le
+[guide CI](.github/README.md). Garder les secrets,
 les dépendances installées et les résultats de build et de test hors de Git.
 
 Pour une exigence durable nouvelle ou modifiée, demander le registre local au

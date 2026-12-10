@@ -1,0 +1,33 @@
+name: Livrer les applications qualifiées
+
+on:
+  workflow_call:
+    inputs:
+      projects:
+        description: Tableau JSON des applications à livrer et de leurs chemins.
+        type: string
+        required: true
+      candidates:
+        description: Références de qualification produites par le job images, indexées par application.
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  application:
+    name: ${{ matrix.app }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.projects) }}
+    uses: ./.github/workflows/reusable-release.yml
+    permissions:
+      contents: write
+      packages: write
+      attestations: write
+      id-token: write
+    with:
+      app: ${{ matrix.app }}
+      project-path: ${{ matrix.path }}
+      candidate: ${{ fromJSON(inputs.candidates)[matrix.app] }}

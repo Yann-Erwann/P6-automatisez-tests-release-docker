@@ -1,0 +1,198 @@
+name: Valider la CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - &checkout
+        name: Récupérer la révision à analyser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Installer actionlint
+        uses: ./.github/actions/source-tool
+        with:
+          tool: actionlint
+
+      - name: Analyser les workflows GitHub Actions
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          template="$RUNNER_TEMP/actionlint-template"
+          curl --fail --silent --show-error --location --retry 3 -o "$template" \
+            https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/testdata/format/sarif_template.txt
+          printf '%s  %s\n' b8178348e477f671c17fa80f4fd534ac29143cc54ad6a45a74fea3b68b308d78 "$template" | sha256sum --check
+          status=0
+          "$RUNNER_TEMP/source-tools/actionlint" -shellcheck shellcheck -no-color -format "$(cat "$template")" > "$RUNNER_TEMP/reports/actionlint.sarif" || status=$?
+          [[ "$status" == 0 || "$status" == 1 ]]
+          jq -e --argjson status "$status" '(.runs | length > 0) and (([.runs[].results[]?] | length > 0) == ($status == 1))' \
+            "$RUNNER_TEMP/reports/actionlint.sarif" > /dev/null
+
+      - name: Appliquer la politique actionlint (tous les diagnostics)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: all
+
+      - name: Conserver le rapport actionlint
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-actionlint-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  zizmor:
+    name: zizmor
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - *checkout
+
+      - name: Installer zizmor
+        uses: ./.github/actions/source-tool
+        with:
+          tool: zizmor
+
+      - name: Examiner les workflows et actions composites
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          "$RUNNER_TEMP/source-tools/zizmor" --config .github/config/zizmor.yml --strict-collection --no-progress --format sarif .github \
+            > "$RUNNER_TEMP/reports/zizmor.sarif"
+
+      - name: Appliquer la politique zizmor (sévérité élevée)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: high-level
+
+      - name: Conserver le rapport zizmor
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-zizmor-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  shellcheck:
+    name: ShellCheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+
+      - name: Vérifier les outils du runner
+        run: |
+          set -euo pipefail
+          shellcheck --version
+          yq --version | grep -E 'version v4[.]'
+
+      - name: Analyser les commandes Bash des actions composites
+        shell: python
+        run: |
+          import json
+          import subprocess
+          from pathlib import Path
+
+          actions = Path('.github/actions')
+          manifests = sorted([*actions.rglob('action.yml'), *actions.rglob('action.yaml')])
+          for manifest in manifests:
+              metadata = json.loads(subprocess.check_output(['yq', '-o=json', '.', str(manifest)]))
+              if metadata['runs']['using'] != 'composite':
+                  continue
+              for index, step in enumerate(metadata['runs']['steps'], 1):
+                  if step.get('shell', '').split()[:1] == ['bash']:
+                      print(f"{manifest}, étape {index} ({step.get('name', 'Bash')})", flush=True)
+                      subprocess.run(['shellcheck', '--norc', '--shell=bash', '-'],
+                                     input=step['run'], text=True, check=True)
+
+      - name: Analyser les scripts Bash de la CI
+        run: find .github/scripts -type f -name '*.sh' -exec shellcheck --norc {} +
+
+      - name: Analyser les tests Bats du pipeline
+        run: shellcheck --norc --shell=bats .github/tests/unit/*.bats .github/tests/integration/*.bats
+
+  bats:
+    name: Bats
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - *checkout
+
+      - name: Installer Bats 1.10.0 et vérifier les outils du runner
+        run: |
+          set -euo pipefail
+          yq --version | grep -E 'version v4[.]'
+          jq --version
+          archive="$RUNNER_TEMP/bats.deb"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://archive.ubuntu.com/ubuntu/pool/universe/b/bats/bats_1.10.0-1_all.deb -o "$archive"
+          printf '%s  %s\n' 11304638193dddce946021d665a275a6c80a0c7188eb5ba38d82661ded1e8f18 "$archive" | sha256sum --check
+          dpkg-deb --extract "$archive" "$RUNNER_TEMP/bats"
+          "$RUNNER_TEMP/bats/usr/bin/bats" --version
+          printf '%s\n' "$RUNNER_TEMP/bats/usr/bin" >> "$GITHUB_PATH"
+
+      - name: Installer le moteur d’expressions GitHub Actions pour les scénarios Bats
+        run: |
+          set -euo pipefail
+          node --version
+          directory="$RUNNER_TEMP/actions-expressions"
+          mkdir "$directory"
+          archive="$directory/expressions.tgz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://registry.npmjs.org/@actions/expressions/-/expressions-0.3.62.tgz -o "$archive"
+          printf '%s  %s\n' d62b2111d2e4153fc5fd8b7b23e16f9efbc75c5245ba201eced2d86767d733b4 "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$directory"
+
+      - name: Exécuter les tests unitaires et d’intégration de la CI
+        env:
+          P6_EXPRESSIONS_MODULE: ${{ runner.temp }}/actions-expressions/package/dist/index.js
+        run: bats .github/tests/unit .github/tests/integration
+
+  launcher:
+    name: Lanceur Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Récupérer le lanceur et ses tests
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Vérifier le comportement du lanceur
+        run: python3 -B -m unittest discover -s .github/tests/integration -v
+
+  release-tooling:
+    name: Moteur de release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: .github/scripts/release
+    steps:
+      - name: Récupérer la configuration de release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Préparer Node.js et le cache npm
+        uses: ./.github/actions/setup-node
+        with:
+          node-version: '26.15.0'
+          cache-dependency-path: .github/scripts/release/package-lock.json
+
+      - name: Installer les dépendances verrouillées
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Vérifier le calcul et la préparation des releases
+        env:
+          P6_GIT_INTEGRATION: 'true'
+        run: npm test

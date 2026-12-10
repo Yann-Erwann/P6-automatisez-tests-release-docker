@@ -1,0 +1,172 @@
+name: Qualifier une image Docker
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Identifiant de la matrice, angular ou spring-boot.
+        type: string
+        required: true
+      project-path:
+        description: Chemin du projet depuis la racine du dépôt.
+        type: string
+        required: true
+    outputs:
+      angular:
+        description: Candidate Olympic qualifiée
+        value: ${{ jobs.qualified.outputs.angular }}
+      spring-boot:
+        description: Candidats API et PostgreSQL qualifiés
+        value: ${{ jobs.qualified.outputs.spring-boot }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Construction
+    uses: ./.github/workflows/reusable-build.yml
+    with:
+      app: ${{ inputs.app }}
+      project-path: ${{ inputs.project-path }}
+
+  scan:
+    name: Trivy et SBOM
+    outputs:
+      reports: ${{ steps.reports.outputs.artifact-id }}
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    env:
+      UPLOAD_SARIF: >-
+        ${{ github.actor != 'dependabot[bot]' && (github.event_name == 'push' ||
+        github.event.pull_request.head.repo.full_name == github.repository) }}
+    steps:
+      - name: Récupérer l’action de scan
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Télécharger les archives OCI construites
+        id: download
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/candidates
+
+      - name: Vérifier les manifestes avant le scan
+        env:
+          APP: ${{ inputs.app }}
+          IMAGE_NAME: ${{ needs.build.outputs.image-name }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          POSTGRES_DIGEST: ${{ needs.build.outputs.postgres-digest }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/reports"
+          cp "$RUNNER_TEMP"/candidates/*candidate.json "$RUNNER_TEMP/reports/"
+          restore() {
+            local name=$1 expected=$2 report=$3
+            local layout="$RUNNER_TEMP/layout-$name" actual
+            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
+            jq -e --arg name "$name" --arg digest "$expected" --arg sha "$GITHUB_SHA" \
+              '.application == $name and .digest == $digest and .commit == $sha and .platform == "linux/amd64"' \
+              "$RUNNER_TEMP/reports/$report.json" > /dev/null
+            mkdir "$layout"
+            tar -xf "$RUNNER_TEMP/candidates/$name.tar" -C "$layout"
+            actual=$(skopeo inspect --raw "oci:$layout" | sha256sum)
+            test "sha256:${actual%% *}" = "$expected"
+          }
+          restore "$IMAGE_NAME" "$DIGEST" candidate
+          if [[ "$APP" == spring-boot ]]; then
+            restore workshop-postgres "$POSTGRES_DIGEST" postgres-candidate
+          fi
+
+      - name: Produire le SBOM et examiner les vulnérabilités
+        id: scan
+        uses: ./.github/actions/scan-image
+        with:
+          app: ${{ inputs.app }}
+          layout: ${{ runner.temp }}/layout-${{ needs.build.outputs.image-name }}
+          postgres-layout: ${{ runner.temp }}/layout-workshop-postgres
+          postgres-digest: ${{ needs.build.outputs.postgres-digest }}
+          digest: ${{ needs.build.outputs.digest }}
+          reports: ${{ runner.temp }}/reports
+
+      - name: Joindre les preuves à cette exécution
+        id: reports
+        if: ${{ !cancelled() && steps.download.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+      - name: Publier le SARIF Trivy de l’application
+        if: ${{ !cancelled() && env.UPLOAD_SARIF == 'true' && steps.scan.outputs.app-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.app-sarif }}
+          category: trivy-image-${{ inputs.app }}
+
+      - name: Publier le SARIF Trivy de PostgreSQL
+        if: ${{ !cancelled() && env.UPLOAD_SARIF == 'true' && steps.scan.outputs.postgres-sarif != '' }}
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ steps.scan.outputs.postgres-sarif }}
+          category: trivy-image-postgres
+
+      - name: Décider de la publication
+        env:
+          ELIGIBLE: ${{ steps.scan.outputs.eligible }}
+        run: |
+          if [[ "$ELIGIBLE" != true ]]; then
+            echo "::error::Publication suspendue. Consulter le rapport de vulnérabilités de la candidate."
+            exit 1
+          fi
+
+  dast:
+    name: DAST ZAP passif
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/reusable-dast.yml
+    with:
+      app: ${{ inputs.app }}
+      project-path: ${{ inputs.project-path }}
+      artifact-id: ${{ needs.build.outputs.artifact }}
+      image-name: ${{ needs.build.outputs.image-name }}
+      digest: ${{ needs.build.outputs.digest }}
+      postgres-digest: ${{ needs.build.outputs.postgres-digest }}
+
+  qualified:
+    name: Confirmer la qualification
+    needs: [build, scan, dast]
+    runs-on: ubuntu-24.04
+    permissions: {}
+    outputs:
+      angular: ${{ inputs.app == 'angular' && steps.result.outputs.candidate || '' }}
+      spring-boot: ${{ inputs.app == 'spring-boot' && steps.result.outputs.candidate || '' }}
+    steps:
+      - name: Réunir les références qualifiées
+        id: result
+        env:
+          APP: ${{ inputs.app }}
+          ARCHIVE: ${{ needs.build.outputs.artifact }}
+          REPORTS: ${{ needs.scan.outputs.reports }}
+          NAME: ${{ needs.build.outputs.image-name }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          POSTGRES: ${{ needs.build.outputs.postgres-digest }}
+        run: |
+          set -euo pipefail
+          [[ "$ARCHIVE" =~ ^[0-9]+$ && "$REPORTS" =~ ^[0-9]+$ ]]
+          candidate=$(jq -nc --arg app "$APP" --arg commit "$GITHUB_SHA" --arg archive "$ARCHIVE" \
+            --arg reports "$REPORTS" --arg name "$NAME" --arg digest "$DIGEST" --arg postgres "$POSTGRES" \
+            '{app:$app, commit:$commit, archive:$archive, reports:$reports, name:$name, digest:$digest, postgres:$postgres}')
+          printf 'candidate=%s\n' "$candidate" >> "$GITHUB_OUTPUT"

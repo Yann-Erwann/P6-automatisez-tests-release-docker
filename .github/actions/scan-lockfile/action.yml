@@ -1,0 +1,62 @@
+name: Analyser un verrou avec OSV-Scanner
+description: Produit un rapport SARIF dont les résultats pointent vers le fichier suivi dans Git.
+inputs:
+  lockfile:
+    description: Chemin du verrou à analyser
+    required: true
+  gradle-manifest:
+    description: Manifeste Gradle à citer si le verrou a été généré pour runtimeClasspath
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Exécuter OSV-Scanner sur le verrou
+      shell: bash
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+      run: |
+        set -euo pipefail
+        report="$RUNNER_TEMP/reports/osv.sarif"
+        : > "$RUNNER_TEMP/osv-config.toml"
+        status=0
+        "$RUNNER_TEMP/source-tools/osv-scanner" scan source --config "$RUNNER_TEMP/osv-config.toml" \
+          --format sarif --output-file "$report" --lockfile "$LOCKFILE" || status=$?
+        # Le code 1 signale des avis. Vérifier que le rapport correspond au code de sortie.
+        [[ "$status" == 0 || "$status" == 1 ]]
+        jq -e --argjson status "$status" '
+          (.runs | length > 0) and (([.runs[].results[]?] | length > 0) == ($status == 1))
+        ' "$report" > /dev/null
+
+    - name: Rattacher les résultats SARIF au dépôt
+      shell: python
+      env:
+        LOCKFILE: ${{ inputs.lockfile }}
+        GRADLE_MANIFEST: ${{ inputs.gradle-manifest }}
+      run: |
+        import json
+        import os
+        from pathlib import Path
+
+        lockfile = Path(os.environ["LOCKFILE"])
+        expected_uri = lockfile.resolve().as_uri()
+        gradle_manifest = os.environ["GRADLE_MANIFEST"]
+        source = Path(gradle_manifest) if gradle_manifest else lockfile
+        report = Path(os.environ["RUNNER_TEMP"]) / "reports" / "osv.sarif"
+        data = json.loads(report.read_text())
+        for run in data["runs"]:
+            locations = [artifact["location"] for artifact in run.get("artifacts", [])]
+            for finding in run["results"]:
+                for item in finding["locations"]:
+                    physical = item["physicalLocation"]
+                    locations.append(physical["artifactLocation"])
+                    if gradle_manifest:
+                        physical.pop("region", None)
+                if gradle_manifest:
+                    finding["message"]["text"] += " Version résolue dans gradle.lockfile (artefact OSV de cette exécution)."
+            for location in locations:
+                if location["uri"] != expected_uri:
+                    raise SystemExit("Chemin inattendu dans le rapport OSV.")
+                location["uri"] = source.as_posix()
+        report.write_text(json.dumps(data))

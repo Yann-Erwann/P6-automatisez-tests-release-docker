@@ -1,0 +1,12 @@
+{
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": { "driver": { "name": "actionlint" } },
+      "invocations": [
+        { "executionSuccessful": false, "exitCode": 2 }
+      ],
+      "results": []
+    }
+  ]
+}

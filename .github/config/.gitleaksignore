@@ -1,0 +1,4 @@
+# Même version historique du modèle Kubernetes dans les dépôts SHA-1 et SHA-256.
+# Le seul champ de data est le nom d’utilisateur public postgres.
+00ebc3ae2000fb5af482235aee0d12f8c8551835:back/k8s/secret.yaml:kubernetes-secret-yaml:3
+85ca57abc5bd605dd86a7820e0f8ed7ccbc40f35243fae84d7d01a1536b1b688:back/k8s/secret.yaml:kubernetes-secret-yaml:3

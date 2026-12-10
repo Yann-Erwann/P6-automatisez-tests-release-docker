@@ -1,0 +1,9 @@
+{
+  "rule": "DS-0002",
+  "path": "docker/workshop/postgres.Dockerfile",
+  "severity": "HIGH",
+  "validFromUTC": "2026-12-10",
+  "expiresExclusiveUTC": "2027-01-09",
+  "maxOccurrences": 1,
+  "compensatingControl": "PostgreSQL PID 1, UID postgres non nul, vérifié par smoke-image"
+}

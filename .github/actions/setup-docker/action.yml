@@ -1,0 +1,8 @@
+name: Préparer Docker Buildx
+description: Sélectionne un constructeur compatible avec l’export des candidates au format OCI.
+runs:
+  using: composite
+  steps:
+    - name: Créer et sélectionner le constructeur Buildx
+      shell: bash
+      run: docker buildx create --use --driver docker-container

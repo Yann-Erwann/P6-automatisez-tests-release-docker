@@ -2,16 +2,16 @@
 
 | Statut | Date | Exigences |
 | --- | --- | --- |
-| Retenue pour la qualification CI | 2026-12-10 | CI-002, SEC-005 |
+| Mise en œuvre et vérifiée sur GHCR | 2026-12-10 | CI-002, SEC-005 |
 
 ## Contexte et décision
 
 La recette locale a identifié des alertes élevées dans Olympic et des alertes critiques dans Workshop et PostgreSQL. Construire une seconde fois après la recette rendrait le lien entre le scan et le contenu du registre dépendant de la reproductibilité du build. Publier avant le scan exposerait une image en attente de qualification. Le workflow conserve donc le manifeste OCI original jusqu’à la décision de publication.
 
-Les tests déclenchent un workflow réutilisable par application. Le job de build a un accès en lecture au dépôt. Il contrôle le parcours HTTP sur la candidate, sa plateforme et la présence des paquets attendus dans l’inventaire. Les rapports restent consultables après un refus. Le seuil initial suspend la publication sur toute occurrence élevée ou critique, y compris sans version corrigée. Un changement de seuil ou une exception demande une décision motivée sur l’exposition et une échéance de réexamen.
+Après les tests, le workflow réutilisable construit les candidates `linux/amd64`, enregistre les digests et vérifie les parcours HTTP. Deux jobs reprennent les mêmes archives. **Trivy et SBOM** contrôle l’inventaire des paquets et compte les vulnérabilités des images. **DAST ZAP passif** observe les réponses HTTP. Une occurrence élevée ou critique dans une image suspend la publication du lot, y compris en l’absence de correctif. Les rapports restent consultables après un refus. [Qualification des candidates](../.github/workflows/reusable-container.yml) · [Politique de publication](0005-controler-la-publication-des-images.md)
 
-Le job de publication reçoit uniquement l’archive qualifiée d’un push sur la branche par défaut. Il dispose du droit d’écriture dans GHCR et vérifie que le manifeste publié sous le tag branche-SHA conserve le digest testé. Chaque application possède son propre paquet. Une première publication nécessite que le dépôt GitHub puisse écrire ce paquet.
+Sur un push qualifié de la branche par défaut, le job de publication dispose du droit d’écriture dans GHCR. Il publie Olympic, l’API Workshop et PostgreSQL sous le tag `b-<branche>-<sha>`, vérifie chaque manifeste par tag et par digest, puis répète la recette HTTP avec les images téléchargées. [Workflow de publication](../.github/workflows/reusable-release.yml)
 
 ## Vérification
 
-Pour une révision donnée, rapprocher les rapports JUnit, la recette Compose, le fichier `candidate.json`, les SBOM et les rapports Trivy. Pour Workshop, examiner aussi le digest du manifeste PostgreSQL de la plateforme testée. Sur une publication, lire le manifeste depuis GHCR par tag puis télécharger l’image par digest. La qualification de la release en production, dont la vérification des attestations, intervient après cette étape. [Workflow](../.github/workflows/image.yml) · [Mode d’emploi](../README.md#qualifier-et-publier-les-images-sur-ghcr)
+Le 10 décembre 2026, les trois manifestes relus depuis GHCR pour `e0c1c5f` avaient les digests des candidates testées. La recette a retrouvé le JSON olympique et créé puis relu un atelier avec PostgreSQL. Le bilan relie chaque image publiée à son contrôle. L’ADR-0005 consigne la vérification des signatures et des attestations de cette livraison. [Bilan de livraison](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/48541470963/job/149137810149) · [ADR-0005](0005-controler-la-publication-des-images.md#vérification)

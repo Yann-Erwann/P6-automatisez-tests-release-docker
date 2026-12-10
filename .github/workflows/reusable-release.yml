@@ -1,0 +1,363 @@
+name: Publier les images qualifiées
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: Identifiant de la matrice, angular ou spring-boot.
+        type: string
+        required: true
+      project-path:
+        description: Chemin du projet depuis la racine du dépôt.
+        type: string
+        required: true
+      candidate:
+        description: Références de l’archive et des rapports de qualification
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Publier sur GHCR
+    if: &default-branch-push >-
+      github.event_name == 'push' && github.ref_type == 'branch' &&
+      github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      image-name: ${{ steps.candidate.outputs.name }}
+      digest: ${{ steps.candidate.outputs.digest }}
+      postgres-digest: ${{ steps.candidate.outputs.postgres }}
+      reports: ${{ steps.candidate.outputs.reports }}
+    concurrency: ghcr-${{ inputs.app }}-${{ github.ref }}-${{ github.sha }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Récupérer la recette de l’image publiée
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Contrôler les références de qualification
+        id: candidate
+        env:
+          CANDIDATE: ${{ inputs.candidate }}
+          APP: ${{ inputs.app }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]]; then
+            echo "::error::La livraison exige un push sur la référence exacte de la branche par défaut."
+            exit 1
+          fi
+          jq -e --arg app "$APP" --arg sha "$GITHUB_SHA" '
+            def sha256: strings | test("^sha256:[a-f0-9]{64}$");
+            def artifact_id: strings | test("^[1-9][0-9]*$");
+            .app == $app and .commit == $sha and (.archive | artifact_id) and
+            (.reports | artifact_id) and (.digest | sha256) and
+            (if $app == "spring-boot" then .name == "workshop-organizer" and (.postgres | sha256)
+             else $app == "angular" and .name == "olympic-games" and .postgres == "" end)
+          ' <<< "$CANDIDATE" > /dev/null
+          jq -r '{archive, reports, name, digest, postgres} | to_entries[] | "\(.key)=\(.value)"' \
+            <<< "$CANDIDATE" >> "$GITHUB_OUTPUT"
+
+      - name: Récupérer la candidate qualifiée
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ steps.candidate.outputs.archive }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/qualified
+
+      - name: Publier et vérifier le manifeste par son empreinte
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ steps.candidate.outputs.name }}
+          EXPECTED_DIGEST: ${{ steps.candidate.outputs.digest }}
+          POSTGRES_DIGEST: ${{ steps.candidate.outputs.postgres }}
+          APP: ${{ inputs.app }}
+        run: |
+          set -euo pipefail
+          branch=$(printf '%s' "$GITHUB_REF_NAME" | LC_ALL=C tr -cs 'a-zA-Z0-9._-' '-' | cut -c1-60)
+          tag="b-$branch-$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          packages=("$IMAGE_NAME")
+          declare -A digests=(["$IMAGE_NAME"]="$EXPECTED_DIGEST")
+          if [[ "$APP" == spring-boot ]]; then
+            packages=(workshop-postgres "$IMAGE_NAME")
+            digests[workshop-postgres]="$POSTGRES_DIGEST"
+          fi
+          check_manifest() {
+            local expected=$1 file=$2 sum
+            sum=$(sha256sum "$file")
+            if [[ "sha256:${sum%% *}" != "$expected" ]]; then
+              echo "::error::Le manifeste $file diffère du digest qualifié $expected."
+              return 1
+            fi
+          }
+
+          registry="ghcr.io/${GITHUB_REPOSITORY,,}"
+          missing=()
+          for name in "${packages[@]}"; do
+            expected=${digests[$name]}
+            [[ "$expected" =~ ^sha256:[a-f0-9]{64}$ ]]
+            layout="$RUNNER_TEMP/publish-$name"
+            mkdir "$layout"
+            tar -xf "$RUNNER_TEMP/qualified/$name.tar" -C "$layout"
+            skopeo inspect --raw "oci:$layout" > "$RUNNER_TEMP/$name.local"
+            check_manifest "$expected" "$RUNNER_TEMP/$name.local"
+
+            target="docker://$registry/$name:$tag"
+            if skopeo inspect --raw "$target" > "$RUNNER_TEMP/$name.remote" 2> "$RUNNER_TEMP/registry-error"; then
+              check_manifest "$expected" "$RUNNER_TEMP/$name.remote"
+            elif grep -Eiq 'manifest unknown|name unknown' "$RUNNER_TEMP/registry-error"; then
+              missing+=("$name")
+            else
+              cat "$RUNNER_TEMP/registry-error" >&2
+              exit 1
+            fi
+          done
+
+          for name in "${missing[@]}"; do
+            skopeo copy --preserve-digests "oci:$RUNNER_TEMP/publish-$name" "docker://$registry/$name:$tag"
+          done
+          for name in "${packages[@]}"; do
+            image="$registry/$name"
+            expected=${digests[$name]}
+            skopeo inspect --raw "docker://$image:$tag" > "$RUNNER_TEMP/$name.remote"
+            check_manifest "$expected" "$RUNNER_TEMP/$name.remote"
+            skopeo copy "docker://$image@$expected" "docker-daemon:$name:p6-published"
+            printf 'Image publiée : %s:%s\n\nRéférence vérifiée : %s@%s\n\n' \
+              "$image" "$tag" "$image" "$expected" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Vérifier l’image récupérée depuis GHCR
+        uses: ./.github/actions/smoke-image
+        with:
+          app: ${{ inputs.app }}
+          project-path: ${{ inputs.project-path }}
+          image: ${{ steps.candidate.outputs.name }}:p6-published
+          postgres-image: workshop-postgres:p6-published
+
+  attest:
+    name: Signer et attester / ${{ matrix.image }}
+    needs: publish
+    if: *default-branch-push
+    strategy:
+      fail-fast: false
+      matrix:
+        image: >-
+          ${{ inputs.app == 'spring-boot' && fromJSON('["workshop-organizer","workshop-postgres"]')
+          || fromJSON('["olympic-games"]') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Identifier le manifeste publié
+        id: subject
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ matrix.image == 'workshop-postgres' && needs.publish.outputs.postgres-digest || needs.publish.outputs.digest }}
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'name=ghcr.io/%s/%s\ndigest=%s\n' "${GITHUB_REPOSITORY,,}" "$IMAGE" "$DIGEST" >> "$GITHUB_OUTPUT"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Récupérer le SBOM qualifié
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.publish.outputs.reports }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/reports
+
+      - name: Relier le SBOM au manifeste publié
+        id: sbom
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIGEST: ${{ steps.subject.outputs.digest }}
+          REPORT: ${{ matrix.image == 'workshop-postgres' && 'postgres' || inputs.app }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/reports"
+          candidate=candidate.json
+          if [[ "$REPORT" == postgres ]]; then
+            candidate=postgres-candidate.json
+          fi
+          jq -e --arg image "$IMAGE" --arg digest "$DIGEST" --arg commit "$GITHUB_SHA" \
+            '.application == $image and .digest == $digest and .commit == $commit' "$candidate" > /dev/null
+          config=$(jq -er --arg digest "$DIGEST" 'select(.manifestDigest == $digest) | .configDigest' "$REPORT.image.json")
+          jq -e --arg config "$config" '.bomFormat == "CycloneDX" and
+            any(.metadata.component.properties[]; .name == "aquasecurity:trivy:ImageID" and .value == $config)' \
+            "$REPORT.cdx.json" > /dev/null
+          printf 'path=%s/%s.cdx.json\n' "$PWD" "$REPORT" >> "$GITHUB_OUTPUT"
+
+      - name: Attester la provenance SLSA
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attester le SBOM CycloneDX
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.subject.outputs.name }}
+          subject-digest: ${{ steps.subject.outputs.digest }}
+          sbom-path: ${{ steps.sbom.outputs.path }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Installer Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.6'
+
+      - name: Signer par digest et vérifier les preuves dans GHCR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUBJECT: ${{ steps.subject.outputs.name }}@${{ steps.subject.outputs.digest }}
+          SBOM: ${{ steps.sbom.outputs.path }}
+        run: |
+          set -euo pipefail
+          cosign sign --yes "$SUBJECT"
+          workflow="$GITHUB_REPOSITORY/.github/workflows/reusable-release.yml"
+          # Le certificat OIDC identifie le workflow réutilisable de signature via job_workflow_ref.
+          cosign verify --certificate-identity "$GITHUB_SERVER_URL/$workflow@$GITHUB_REF" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-github-workflow-sha "$GITHUB_SHA" "$SUBJECT"
+          policy=(
+            --repo "$GITHUB_REPOSITORY" --bundle-from-oci
+            --signer-workflow "$workflow" --signer-digest "$GITHUB_SHA"
+            --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA"
+          )
+          gh attestation verify "oci://$SUBJECT" "${policy[@]}" --predicate-type https://slsa.dev/provenance/v1
+          gh attestation verify "oci://$SUBJECT" "${policy[@]}" --predicate-type https://cyclonedx.org/bom --format json \
+            | jq -e --slurpfile bom "$SBOM" 'any(.[]; .verificationResult.statement.predicate == $bom[0])'
+
+  semantic:
+    name: Release sémantique
+    needs: [publish, attest]
+    if: *default-branch-push
+    concurrency: semantic-release-${{ inputs.app }}-${{ github.ref_name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: .github/scripts/release
+    permissions:
+      contents: write
+      packages: write
+    env:
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+      RELEASE_APP: ${{ inputs.app }}
+      RELEASE_CANDIDATE: ${{ inputs.candidate }}
+      RELEASE_IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+      RELEASE_IMAGE_NAME: ${{ needs.publish.outputs.image-name }}
+      RELEASE_POSTGRES_DIGEST: ${{ needs.publish.outputs.postgres-digest }}
+    steps:
+      - name: Récupérer tout l’historique qualifié
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Préparer Node.js et le cache du moteur de release
+        uses: ./.github/actions/setup-node
+        with:
+          node-version: '26.15.0'
+          cache-dependency-path: .github/scripts/release/package-lock.json
+
+      - name: Récupérer les SBOM qualifiés
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.publish.outputs.reports }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/qualified-reports
+
+      - name: Installer le moteur de release verrouillé
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Vérifier les signatures du graphe npm
+        run: |
+          npm ls --depth=0 -- @semantic-release/github@12.0.11
+          npm ls --depth=0 -- semver@7.8.6
+          npm audit signatures
+
+      - name: Autoriser le retag par digest dans GHCR
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+
+      - name: Contrôler la reprise de la release avec semver
+        id: previous
+        env: &release-environment
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_REPORTS: ${{ runner.temp }}/qualified-reports
+          RELEASE_OUTPUT: ${{ runner.temp }}/semantic-release-${{ inputs.app }}
+        run: |
+          node --input-type=module <<'JS'
+          import semver from 'semver';
+          import {applicationFor} from './release-plugin.mjs';
+          import {applicationVersions, checkPreviousRelease} from './release-evidence.mjs';
+
+          const app = applicationFor(process.env.RELEASE_APP);
+          const [latest] = applicationVersions(app).sort(semver.rcompare);
+          await checkPreviousRelease(app, latest, process.env);
+          JS
+
+      - name: Publier la release avec @semantic-release/github
+        id: semantic
+        if: steps.previous.outputs.state == ''
+        env: *release-environment
+        run: |
+          node --input-type=module <<'JS'
+          import semanticRelease, {getLogger, resolveEnvCi} from '@semantic-release/core';
+          import {applicationFor} from './release-plugin.mjs';
+          import {recordPublishedRelease} from './release-evidence.mjs';
+
+          const {env, stdout, stderr} = process;
+          const cwd = process.cwd();
+          const app = applicationFor(env.RELEASE_APP);
+          const options = {
+            ci: true,
+            branches: [env.DEFAULT_BRANCH],
+            repositoryUrl: `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}.git`,
+            tagFormat: `${app.tagPrefix}-v\${version}`
+          };
+          const result = await semanticRelease({
+            context: {
+              cwd, env, stdout, stderr, options,
+              envCi: resolveEnvCi({cwd, env}),
+              logger: getLogger({stdout, stderr})
+            },
+            plugins: [
+              ['./release-plugin.mjs', {app: app.id}],
+              ['@semantic-release/github', {
+                assets: [{path: `${env.RELEASE_OUTPUT}/**/*`}],
+                successCommentCondition: false,
+                failCommentCondition: false,
+                releasedLabels: false
+              }]
+            ]
+          });
+          await recordPublishedRelease(app, result, env);
+          JS
+
+      - name: Conserver les manifestes, SBOM et références de release
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: semantic-release-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/semantic-release-${{ inputs.app }}/
+          if-no-files-found: warn
+          retention-days: 90

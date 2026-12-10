@@ -1,0 +1,26 @@
+name: Construire une candidate OCI
+description: Produit une archive linux/amd64, son manifeste de qualification et son image de recette locale.
+inputs:
+  component:
+    description: Composant à construire (angular, spring-boot ou postgres)
+    required: true
+  project-path:
+    description: Chemin du starter pour une image applicative
+    required: false
+outputs:
+  image-name:
+    description: Nom de la candidate dans le démon Docker local
+    value: ${{ steps.build.outputs.image-name }}
+  digest:
+    description: Empreinte du manifeste OCI archivé
+    value: ${{ steps.build.outputs.digest }}
+runs:
+  using: composite
+  steps:
+    - name: Construire, archiver et vérifier le manifeste OCI
+      id: build
+      shell: bash
+      env:
+        COMPONENT: ${{ inputs.component }}
+        PROJECT_PATH: ${{ inputs.project-path }}
+      run: bash "$GITHUB_WORKSPACE/.github/scripts/build/build-candidate.sh"

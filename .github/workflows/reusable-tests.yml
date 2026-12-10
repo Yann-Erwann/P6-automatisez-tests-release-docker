@@ -1,0 +1,106 @@
+name: Tester les applications
+
+on:
+  workflow_call:
+    inputs:
+      projects:
+        description: Tableau JSON d’objets avec les clés app et path.
+        type: string
+        required: true
+    outputs:
+      angular:
+        description: Ligne du tableau JUnit pour Olympic.
+        value: ${{ jobs.test.outputs.angular }}
+      spring-boot:
+        description: Ligne du tableau JUnit pour Workshop.
+        value: ${{ jobs.test.outputs.spring-boot }}
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    outputs:
+      angular: ${{ matrix.app == 'angular' && steps.result.outputs.row || '' }}
+      spring-boot: ${{ matrix.app == 'spring-boot' && steps.result.outputs.row || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(inputs.projects) }}
+    env:
+      PROJECT_DIR: ${{ matrix.path }}
+      JUNIT_DIR: ${{ matrix.app == 'angular' && 'reports' || 'build/test-results/test' }}
+    steps:
+      - name: Récupérer la révision à tester
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Copier le projet dans le dossier temporaire du runner
+        run: cp -R -- "$PROJECT_DIR/." "$RUNNER_TEMP/application"
+
+      - name: Préparer Node.js et le cache npm
+        if: matrix.app == 'angular'
+        uses: ./.github/actions/setup-node
+        with:
+          node-version: '22'
+          cache-dependency-path: ${{ matrix.path }}/package-lock.json
+
+      - name: Installer les dépendances Angular
+        if: matrix.app == 'angular'
+        working-directory: ${{ runner.temp }}/application
+        run: npm ci --include=dev --no-audit --no-fund
+
+      - name: Exécuter les tests Angular
+        if: matrix.app == 'angular'
+        working-directory: ${{ runner.temp }}/application
+        run: npm test
+
+      - name: Préparer le JDK et le cache Gradle
+        if: matrix.app == 'spring-boot'
+        uses: ./.github/actions/setup-java
+        with:
+          project-path: ${{ matrix.path }}
+
+      - name: Exécuter les tests Spring Boot
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/application
+        run: bash gradlew --no-daemon --no-build-cache test
+
+      - name: Joindre les rapports JUnit à l’exécution
+        id: artifact
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-${{ matrix.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: &junit-reports ${{ runner.temp }}/application/${{ env.JUNIT_DIR }}/**/*.xml
+          if-no-files-found: error
+
+      - name: Lire les compteurs JUnit
+        id: junit
+        if: ${{ !cancelled() && steps.artifact.outputs.artifact-id != '' }}
+        uses: mikepenz/action-junit-report@a16be3a69023e9bd7e748ede768b3282ea7b30ce # v6.7.1
+        with:
+          report_paths: *junit-reports
+          skip_annotations: true
+          job_summary: false
+          require_tests: true
+          fail_on_parse_error: true
+
+      - name: Transmettre les compteurs JUnit au bilan
+        id: result
+        if: ${{ !cancelled() }}
+        env:
+          APP: ${{ matrix.app == 'angular' && 'Angular' || 'Spring Boot' }}
+          JUNIT_OUTCOME: ${{ steps.junit.outcome }}
+          PASSED: ${{ steps.junit.outputs.passed }}
+          FAILED: ${{ steps.junit.outputs.failed }}
+          SKIPPED: ${{ steps.junit.outputs.skipped }}
+        run: |
+          if [[ "$JUNIT_OUTCOME" == 'success' ]]; then
+            printf 'row=| %s | %s | %s | %s |\n' "$APP" "$PASSED" "$FAILED" "$SKIPPED"
+          else
+            printf 'row=| %s (rapport indisponible) | — | — | — |\n' "$APP"
+          fi >> "$GITHUB_OUTPUT"
