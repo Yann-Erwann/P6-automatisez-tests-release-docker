@@ -88,7 +88,7 @@ jobs:
             read -r name digest commit < <(jq -r '[.image,.digest,.commit] | @tsv' "$record")
             gh attestation verify "oci://ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest" --bundle-from-oci \
               --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
-              --source-digest "$commit" --source-ref "refs/heads/$DEFAULT_BRANCH" \
+              --signer-digest "$commit" --source-digest "$commit" --source-ref "refs/heads/$DEFAULT_BRANCH" \
               --predicate-type https://slsa.dev/provenance/v1
           done
 
