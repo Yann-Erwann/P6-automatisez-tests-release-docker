@@ -12,6 +12,9 @@ import tempfile
 import xml.etree.ElementTree as ET
 
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
 def detect_project(project):
     angular = (project / "angular.json").is_file()
     spring = any(
@@ -79,12 +82,11 @@ def run_suite(project, kind, output):
             raise ValueError(f"Fichier requis absent : {project / name}")
 
     temporary_root = Path(os.environ.get("TMPDIR") or "/tmp").resolve()
-    checkout = Path(__file__).resolve().parent
-    if temporary_root.is_relative_to(project) or temporary_root.is_relative_to(checkout):
+    if temporary_root.is_relative_to(project) or temporary_root.is_relative_to(REPO_ROOT):
         raise ValueError("Choisir un TMPDIR en dehors du dépôt et du projet à tester.")
     with tempfile.TemporaryDirectory(prefix="p6-tests-", dir=temporary_root) as temp:
         work = Path(temp) / "project"
-        generated = {".git", ".angular", ".gradle", "node_modules", "dist", "build",
+        generated = {".git", ".angular", ".artifacts", ".gradle", "node_modules", "dist", "build",
                      "coverage", "reports", "test-results"}
         shutil.copytree(project, work, ignore=lambda path, names: generated if Path(path) == project else ())
         for command in commands:
@@ -106,7 +108,7 @@ def main():
                         help="dossier du projet (par défaut : dossier courant)")
     project = parser.parse_args().project.resolve()
     kind = detect_project(project)
-    output = Path(__file__).resolve().parent / "test-results" / kind
+    output = REPO_ROOT / ".artifacts" / "test-results" / kind
     print(f"Projet détecté : {kind} ({project})", flush=True)
     if output.resolve() != output:
         raise ValueError(f"Le répertoire de résultats doit être un dossier local : {output}")

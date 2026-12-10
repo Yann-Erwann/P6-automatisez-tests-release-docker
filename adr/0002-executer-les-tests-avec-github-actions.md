@@ -6,7 +6,7 @@
 
 ## Contexte et décision
 
-L’énoncé autorise GitHub Actions et GitLab CI. L’équipe a choisi GitHub Actions pour le dépôt hébergé sur GitHub et demandé que le YAML appelle directement npm et Gradle. Le lanceur Python de la première étape sert à la recette locale. Les changements de commande de test devront être répercutés dans les deux points d’entrée. [Workflow](../.github/workflows/ci.yml) · [Recette locale](../run-tests.py)
+L’énoncé autorise GitHub Actions et GitLab CI. L’équipe a choisi GitHub Actions pour le dépôt hébergé sur GitHub et demandé que le YAML appelle directement npm et Gradle. Le lanceur Python de la première étape sert à la recette locale. Les changements de commande de test devront être répercutés dans les deux points d’entrée. [Workflow](../.github/workflows/ci.yml) · [Recette locale](../tools/testing/run-tests.py)
 
 La matrice lance un job par application sur une machine Ubuntu distincte. Un échec Angular laisse le job Java aller à son terme et inversement. Le jeton du workflow dispose du seul droit `contents: read` et les actions utilisées sont épinglées à un commit. Chaque job réutilise son cache de dépendances selon sa clé et joint les XML à l’exécution, même lorsqu’une assertion échoue. [Mode d’emploi](../README.md#vérifier-les-tests-dans-github-actions)
 
