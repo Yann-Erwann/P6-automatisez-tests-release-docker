@@ -12,6 +12,7 @@ version = '0.2.4'
 
 // Keep patched versions on the minor lines managed by Spring Boot 3.5.
 ext['jackson-bom.version'] = '2.21.9'
+ext['postgresql.version'] = '42.7.15'
 ext['tomcat.version'] = '10.1.63'
 
 repositories {
