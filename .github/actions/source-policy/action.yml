@@ -1,0 +1,57 @@
+name: Vérifier les résultats SARIF
+description: Applique le seuil aux résultats émis en retrouvant leurs règles dans les composants SARIF.
+inputs:
+  policy:
+    description: codeql-score, osv-score, all ou high-level
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: python
+      env:
+        POLICY: ${{ inputs.policy }}
+      run: |
+        import json
+        import os
+        from pathlib import Path
+
+        directory = Path(os.environ['RUNNER_TEMP']) / 'reports'
+        files = list(directory.glob('*.sarif'))
+        if len(files) != 1:
+            raise SystemExit('Un rapport SARIF est requis pour cet analyseur.')
+        report = json.loads(files[0].read_text())
+        if report['version'] != '2.1.0' or not report['runs']:
+            raise SystemExit('Rapport SARIF invalide ou incomplet.')
+        policy = os.environ['POLICY']
+        if policy not in ('codeql-score', 'osv-score', 'high-level', 'all'):
+            raise SystemExit('Politique inconnue.')
+        total = blocked = unscored = 0
+        for run in report['runs']:
+            if any(not item.get('executionSuccessful', True) for item in run.get('invocations', [])):
+                raise SystemExit('L’analyseur signale une erreur d’exécution.')
+            tool = run['tool']
+            rules = {rule['id']: rule for component in [tool['driver'], *tool.get('extensions', [])]
+                     for rule in component.get('rules', [])}
+            for result in run['results']:
+                total += 1
+                if policy == 'all':
+                    blocked += 1
+                elif policy == 'high-level':
+                    blocked += result['level'] == 'error'
+                else:
+                    rule = rules[result['ruleId']]
+                    score = rule.get('properties', {}).get('security-severity')
+                    if score is None:
+                        unscored += 1
+                        # Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, exige une revue.
+                        tags = rule.get('properties', {}).get('tags', [])
+                        blocked += policy == 'osv-score' or 'security' in tags
+                    else:
+                        value = float(score)
+                        if not 0 <= value <= 10:
+                            raise SystemExit('Score de sécurité invalide.')
+                        blocked += value >= 7.0
+        outcome = {'policy': policy, 'results': total, 'blocked': blocked, 'withoutSecurityScore': unscored}
+        (directory / 'policy.json').write_text(json.dumps(outcome) + '\n')
+        print(json.dumps(outcome))
+        raise SystemExit(int(blocked > 0))

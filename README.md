@@ -13,7 +13,7 @@ Les cinq tests Angular et les deux tests de services Java ont réussi en copie i
 
 Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans initiaux ont relevé des alertes critiques dans le WAR et dans `gosu`. Le workflow qualifie désormais Spring Boot 4 avec la base PostgreSQL corrigée et conserve le résultat pour chaque commit. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
-GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, le job de publication peut transférer une image qualifiée vers GHCR. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/image.yml)
+GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, la publication dans GHCR exige la réussite des contrôles de sources, des tests et de la qualification de toutes les images. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/image.yml)
 
 ## Démarrer avec Docker Compose
 
@@ -97,11 +97,11 @@ Sur un volume neuf, la préparation des tables, du rôle et des droits s’exéc
 
 ## Prendre en main les starters
 
-Les deux dossiers fournis, `front/` et `back/`, restent intacts pendant le projet. Exécuter installations, tests, builds et démarrages dans des copies de travail hors du dépôt. Cette règle couvre aussi le JSON olympique et les fichiers générés par Angular ou Gradle.
+Toute modification des starters `front/` et `back/` requiert une autorisation explicite. Les conventions de contribution indiquent la révision de référence. Exécuter installations, tests, builds et démarrages dans des copies de travail hors du dépôt. Cette règle couvre aussi le JSON olympique et les fichiers générés par Angular ou Gradle.
 
 ### 1. Tester Angular dans une copie de travail
 
-Le verrou npm fixe Angular à **20.3.36** et la CLI à **20.3.7**. Le README Angular cite encore Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^20.19.0 || ^22.12.0 || >=24.0.0`. L’exemple utilise la version 20.20.2 disponible via `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
+Le verrou npm fixe Angular à **22.3.3** et la CLI à **22.3.1**. Le README du starter décrit Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^22.22.3 || ^24.15.0 || >=26.0.0`. L’exemple utilise Node 22.23.5 avec `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
 
 Depuis la racine du dépôt, créer une copie temporaire et y lancer les commandes Angular.
 
@@ -112,11 +112,11 @@ Depuis la racine du dépôt, créer une copie temporaire et y lancer les command
   cp -R front/. "$copie_front"
   cd "$copie_front"
   pwd
-  mise exec node@20.20.2 -- npm ci
-  mise exec node@20.20.2 -- npm test
-  mise exec node@20.20.2 -- npm run build
+  mise exec node@22.23.5 -- npm ci
+  mise exec node@22.23.5 -- npm test
+  mise exec node@22.23.5 -- npm run build
   find dist/olympic-games-starter -name index.html
-  mise exec node@20.20.2 -- npm start
+  mise exec node@22.23.5 -- npm start
 )
 ```
 
@@ -219,7 +219,7 @@ Le rapport du verrou npm couvre également les outils de développement. Pour id
 Depuis la racine, utiliser Python 3.9 ou ultérieur sous Linux ou macOS. Pour Olympic, installer Chrome ou Chromium et sélectionner Node avec npm. Si le navigateur est installé hors du `PATH`, définir `CHROME_BIN` avec le chemin de son exécutable. Pour Workshop, sélectionner un JDK 21. Le wrapper fourni télécharge Gradle et les tests de services utilisent des repositories simulés.
 
 ```bash
-mise exec node@20.20.2 -- python3 tools/testing/run-tests.py front
+mise exec node@22.23.5 -- python3 tools/testing/run-tests.py front
 mise exec java@temurin-21.0.13.1+2.0.LTS -- python3 tools/testing/run-tests.py back
 ```
 
@@ -236,25 +236,61 @@ Le lanceur écrit les rapports JUnit XML sous `.artifacts/test-results/`, dans `
 | `Tests / angular` | `npm ci` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
 | `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
 
-Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le job final **Bilan CI** regroupe les tableaux **Tests** et **Images GHCR** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
+Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le job final **Bilan CI** regroupe les tableaux **Tests**, **Sécurité** et **Images GHCR** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
 
 Pour retrouver le détail d’un test, télécharger l’artefact `junit-<application>-<sha>-<tentative>` de la même exécution. Sur une pull request, le SHA correspond à la fusion de test avec la branche cible. Pour vérifier le cache, retrouver la même clé lors de deux exécutions successives sur la même branche et consulter l’étape de préparation de Node.js ou du JDK. [Artefacts GitHub Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)
 
 Pour réutiliser le même YAML dans un dépôt où une seule application se trouve à la racine, définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
 
+### Lire les contrôles de sécurité
+
+Les tests et les analyses de sources commencent en parallèle. Après les tests, le workflow construit les candidates et exécute leur recette HTTP. **Trivy et SBOM** et **DAST ZAP passif** récupèrent les archives de cette construction par leur identifiant et vérifient les digests. Le job **Autoriser la publication** exige que tous les tests et contrôles obligatoires aient réussi. Une erreur de scanner ou l’absence d’un résultat obligatoire bloque la publication. Le tag d’un commit déjà publié continue de désigner son digest.
+
+| Contrôle | Ce qu’il examine |
+| --- | --- |
+| CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. La politique évalue les résultats SARIF. |
+| OSV-Scanner | Dépendances du verrou npm et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
+| Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
+| zizmor et actionlint | Sécurité des workflows GitHub Actions et validité de leur configuration. |
+| Trivy, images | Paquets des images OCI, inventaire CycloneDX et occurrences élevées et critiques par image. |
+| OWASP ZAP | Réponses aux requêtes de lecture prédéfinies du site Olympic et de l’API Workshop. ZAP observe ce trafic dans un réseau Docker interne avec des données éphémères. |
+
+CodeQL et OSV bloquent à partir d’un score de sécurité de 7/10. Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, demande une revue. Trivy bloque les secrets détectés et les configurations élevées ou critiques. Un diagnostic actionlint, une alerte zizmor élevée ou une alerte ZAP élevée bloque aussi la publication.
+
+Une exception temporaire couvre le bootstrap PostgreSQL jusqu’au 9 janvier 2027 à 00 h 00 UTC. Trivy signale toujours le démarrage initial privilégié dans le Dockerfile de la base. Pour accepter cette occurrence, la CI vérifie aussi que le serveur PostgreSQL tourne sous le compte non privilégié `postgres` sur la candidate et sur l’image relue depuis GHCR. [Justification, périmètre et échéance](adr/0005-controler-la-publication-des-images.md#exception-de-démarrage-de-postgresql)
+
+Le **Bilan CI** relie chaque contrôle à son job. Les colonnes de gravité des images proviennent des rapports de la tentative qui a fait le scan. Un tiret indique qu’aucun décompte exploitable n’est disponible. Les rapports détaillés sont dans les artefacts du run. Les résultats SARIF compatibles apparaissent dans **Security → Code scanning** lorsque l’événement permet leur envoi. [Politique de qualification](adr/0005-controler-la-publication-des-images.md)
+
 ### Qualifier et publier les images sur GHCR
 
-Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` pour Olympic et deux pour Workshop, une pour l’API et une pour PostgreSQL. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 », créer un atelier lié à la notion « Docker » et le relire par son identifiant. Pour réutiliser cette CI dans un dépôt mono-application, conserver les deux workflows, les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
+Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` pour Olympic et deux pour Workshop, une pour l’API et une pour PostgreSQL. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 », créer un atelier lié à la notion « Docker » et le relire par son identifiant. Pour réutiliser cette CI dans un dépôt mono-application, conserver les workflows de CI et les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
 
 Dans **Bilan CI → Images GHCR**, **Voir le contrôle CI** ouvre le job qui a contrôlé l’image pour cette exécution. Quand sa publication est confirmée, **Voir l’image sur GHCR** ouvre la fiche du paquet avec ses tags et sa commande de téléchargement. Sur une branche de travail ou une pull request, **Voir les versions déjà publiées** ouvre la même fiche si elle est accessible publiquement. Le résultat de la révision en cours figure dans sa propre colonne.
 
 Pour examiner les preuves de qualification, télécharger l’artefact `image-<application>-<sha>-<tentative>`. Le fichier `candidate.json` identifie la version, le commit et le digest du manifeste applicatif. Pour Workshop, `postgres-candidate.json` identifie la base testée dans la même recette. Les fichiers `*.cdx.json` contiennent les SBOM CycloneDX et les fichiers `*.trivy.json` les rapports de vulnérabilités. L’image Olympic embarque hors du répertoire web les manifestes npm des bibliothèques présentes dans les chunks livrés. Le scan Workshop couvre les JAR du WAR, les paquets Alpine de la base et la bibliothèque standard Go intégrée dans `gosu`. Les métadonnées des bases Trivy datent l’analyse.
 
-Le résultat `eligibility.json` compte les alertes élevées et critiques. Une occurrence dans l’une de ces catégories suspend la publication de la candidate concernée. Un scan incomplet ou une recette HTTP en échec bloque également le transfert. Sur un push qualifié de la branche par défaut, ouvrir le résumé **Publier sur GHCR** pour retrouver le tag `b-<branche>-<sha>` et la référence `ghcr.io/<propriétaire>/<dépôt>/<application>@sha256:…`. GHCR reçoit le paquet `olympic-games` pour Olympic et les paquets `workshop-organizer` et `workshop-postgres` pour Workshop. [Décision et contrôles](adr/0003-qualifier-les-images-avant-publication.md)
+Le résultat `eligibility.json` compte les alertes élevées et critiques. Une occurrence dans l’une de ces catégories bloque le lot de publication. Un scan incomplet ou une recette HTTP en échec bloque également le transfert. Sur un push qualifié de la branche par défaut, ouvrir le résumé **Publier sur GHCR** pour retrouver le tag `b-<branche>-<sha>` et la référence `ghcr.io/<propriétaire>/<dépôt>/<application>@sha256:…`. GHCR reçoit le paquet `olympic-games` pour Olympic et les paquets `workshop-organizer` et `workshop-postgres` pour Workshop. [Décision et contrôles](adr/0003-qualifier-les-images-avant-publication.md)
 
-Le scan du WAR ne qualifie pas toutes les bibliothèques internes du JavaScript précompilé de Swagger UI ni tous les avis propres à la JRE. Le scan d’exécution Olympic couvre les paquets système et npm livrés au navigateur. Les outils de compilation restent à examiner sur le verrou npm.
+Le scan du WAR ne qualifie pas toutes les bibliothèques internes du JavaScript précompilé de Swagger UI ni tous les avis propres à la JRE. Le scan d’exécution Olympic couvre les paquets système et npm livrés au navigateur. Le job OSV-Scanner analyse séparément le verrou npm, y compris les outils de compilation.
 
 La candidate qualifiée est conservée un jour pour le transfert. Après ce délai, une relance complète refait la qualification. Un tag existant avec le même digest peut être réutilisé. Un digest différent sur ce tag suspend la publication. Le job vérifie tous les tags de la candidate avant le premier transfert. En cas d’interruption entre deux copies, une relance réutilise le digest déjà publié et transfère le paquet manquant. Il recharge ensuite les images depuis GHCR par digest et répète la recette HTTP.
+
+### Vérifier une publication et la surveiller
+
+Après la recette des images relues depuis GHCR, **Signer et attester** signe chaque digest avec Cosign et lui associe les attestations de provenance et de SBOM. Le bilan permet de retrouver le résultat de cette étape pour chaque image. Pour vérifier une image, reprendre sa référence complète `ghcr.io/…@sha256:…` dans le job de publication.
+
+```bash
+repo=Yann-Erwann/P6-automatisez-tests-release-docker
+workflow="$repo/.github/workflows/release.yml"
+for predicate in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
+  gh attestation verify "oci://$IMAGE" --repo "$repo" --bundle-from-oci --signer-workflow "$workflow" \
+    --signer-digest "$COMMIT" --source-digest "$COMMIT" --source-ref refs/heads/main --predicate-type "$predicate"
+done
+cosign verify --certificate-identity "https://github.com/$workflow@refs/heads/main" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$COMMIT" "$IMAGE"
+```
+
+Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Le workflow **Réanalyser les images publiées** retrouve les images du dernier push réussi sur la branche par défaut. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, il charge les bases Trivy du jour, analyse les digests du registre et conserve les compteurs, les rapports et la référence de publication. Une nouvelle alerte élevée ou critique fait échouer la surveillance. Le job vérifie également que la provenance relie le digest au commit de la livraison. Une image historique sans attestation est analysée puis signalée comme non vérifiée. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
 
 ### Release à réaliser
 

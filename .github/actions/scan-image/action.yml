@@ -20,6 +20,12 @@ inputs:
     description: Répertoire de destination des rapports hors du dépôt
     required: true
 outputs:
+  app-sarif:
+    description: Fichier SARIF de l’application analysée
+    value: ${{ steps.images.outputs.app-sarif == 'true' && format('{0}/{1}.sarif', inputs.reports, inputs.app) || '' }}
+  postgres-sarif:
+    description: Fichier SARIF de PostgreSQL analysé
+    value: ${{ steps.images.outputs.postgres-sarif == 'true' && format('{0}/postgres.sarif', inputs.reports) || '' }}
   eligible:
     description: Vrai si chaque image analysée satisfait au seuil de publication
     value: ${{ steps.result.outputs.eligible || 'false' }}
@@ -30,6 +36,8 @@ runs:
       shell: bash
       env:
         APP: ${{ inputs.app }}
+        TRIVY: ${{ runner.temp }}/p6-trivy/trivy
+        TRIVY_CACHE_DIR: ${{ runner.temp }}/p6-trivy/cache
         DIGEST: ${{ inputs.digest }}
         REPORTS: ${{ inputs.reports }}
       run: |
@@ -39,28 +47,28 @@ runs:
         jq -n --arg app "$APP" --arg digest "$DIGEST" \
           '{app:$app, manifestDigest:$digest, platform:"linux/amd64", scanner:"Trivy 0.77.0", startedAt:(now | todateiso8601)}' \
           > "$REPORTS/scan.json"
-        tools=$(mktemp -d "$RUNNER_TEMP/p6-trivy-XXXXXXXX")
+        tools="$RUNNER_TEMP/p6-trivy"
+        mkdir -m 700 "$tools"
         archive=trivy_0.77.0_Linux-64bit.tar.gz
         curl --fail --silent --show-error --location --retry 3 --output "$tools/$archive" \
           "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$archive"
         printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$tools/$archive" | sha256sum --check
         tar -xzf "$tools/$archive" -C "$tools" trivy
-        export PATH="$tools:$PATH"
-        export TRIVY_CACHE_DIR="$tools/cache"
-        trivy --config='' image --no-progress --timeout 15m --download-db-only
+        "$TRIVY" --config='' image --no-progress --timeout 15m --download-db-only
         cp "$TRIVY_CACHE_DIR/db/metadata.json" "$REPORTS/trivy-db.json"
         if [[ "$APP" == spring-boot ]]; then
-          trivy --config='' image --no-progress --timeout 15m --download-java-db-only
+          "$TRIVY" --config='' image --no-progress --timeout 15m --download-java-db-only
           cp "$TRIVY_CACHE_DIR/java-db/metadata.json" "$REPORTS/trivy-java-db.json"
         fi
-        trivy --config='' version --format json > "$REPORTS/trivy-version.json"
-        echo "$tools" >> "$GITHUB_PATH"
-        printf 'TRIVY_CACHE_DIR=%s\n' "$TRIVY_CACHE_DIR" >> "$GITHUB_ENV"
+        "$TRIVY" --config='' version --format json > "$REPORTS/trivy-version.json"
 
     - name: Scanner les composants des images livrées
+      id: images
       shell: bash
       env:
         APP: ${{ inputs.app }}
+        TRIVY: ${{ runner.temp }}/p6-trivy/trivy
+        TRIVY_CACHE_DIR: ${{ runner.temp }}/p6-trivy/cache
         LAYOUT: ${{ inputs.layout }}
         POSTGRES_LAYOUT: ${{ inputs.postgres-layout }}
         POSTGRES_DIGEST: ${{ inputs.postgres-digest }}
@@ -76,10 +84,11 @@ runs:
           jq -n --arg manifest "$manifest" --arg config "$config" --arg source "oci@$manifest" \
             '{manifestDigest:$manifest, configDigest:$config, source:$source, platform:"linux/amd64", scannedAt:(now | todateiso8601)}' \
             > "$REPORTS/$name.image.json"
-          trivy --config='' image --platform linux/amd64 --scanners vuln --list-all-pkgs --ignorefile '' \
+          "$TRIVY" --config='' image --platform linux/amd64 --scanners vuln --list-all-pkgs --ignorefile '' \
             --skip-db-update --skip-java-db-update --offline-scan --no-progress --disable-telemetry \
             --timeout 15m --format json --output "$report" --input "$layout@$manifest"
-          trivy --config='' convert --format cyclonedx --output "$REPORTS/$name.cdx.json" "$report"
+          "$TRIVY" --config='' convert --format cyclonedx --output "$REPORTS/$name.cdx.json" "$report"
+          "$TRIVY" --config='' convert --format sarif --output "$REPORTS/$name.sarif" "$report"
 
           jq -e --arg name "$name" --arg config "$config" '
             def os_packages: any(.Results[]?; .Class == "os-pkgs" and (.Packages | length > 0));
@@ -98,6 +107,10 @@ runs:
             (if $name == "angular" then angular_packages elif $name == "spring-boot" then war_packages
              else postgres_packages end)
           ' "$report" > /dev/null || { echo "Image ou couverture de paquets inattendue pour $name." >&2; return 1; }
+          jq -e '.version == "2.1.0" and (.runs | length) == 1' "$REPORTS/$name.sarif" > /dev/null
+          local target=app
+          if [[ "$name" == postgres ]]; then target=postgres; fi
+          printf '%s-sarif=true\n' "$target" >> "$GITHUB_OUTPUT"
         }
 
         scan "$APP" "$DIGEST" "$LAYOUT"

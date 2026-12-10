@@ -88,6 +88,21 @@ runs:
         if [[ "$APP" == angular ]]; then
           cmp -- "$starter/src/assets/mock/olympic.json" "$scratch/response"
         else
+          "${compose[@]}" exec -T --user postgres db sh -eu <<'POSTGRES_UID'
+          IFS= read -r pid < "$PGDATA/postmaster.pid"
+          expected_uid=$(id -u postgres)
+          if [ "$pid" != 1 ] || [ "$expected_uid" -le 0 ]; then
+            echo 'PID ou compte postgres inattendu.' >&2
+            exit 1
+          fi
+          uids=$(awk '/^Uid:/ {print $2, $3, $4, $5}' "/proc/$pid/status")
+          printf 'Processus PostgreSQL PID %s, UID réel/effectif/sauvegardé/fs : %s (postgres=%s)\n' "$pid" "$uids" "$expected_uid"
+          test "$uids" = "$expected_uid $expected_uid $expected_uid $expected_uid"
+          server=$(command -v postgres)
+          expected_binary=$(readlink -f "$server")
+          actual_binary=$(readlink "/proc/$pid/exe")
+          test "$actual_binary" = "$expected_binary"
+        POSTGRES_UID
           jq -e 'type == "array" and any(.[]; .name == "Workshop 1")' "$scratch/response" > /dev/null
           curl --fail --silent --show-error --max-time 10 --output "$scratch/created" \
             --json '{"name":"Atelier CI","notions":[{"name":"Docker"}]}' "http://$address$endpoint"

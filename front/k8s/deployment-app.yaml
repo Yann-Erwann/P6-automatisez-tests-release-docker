@@ -12,9 +12,31 @@ spec:
       labels:
         app: olympic-games-app
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+        # Nginx serves port 80 without granting a bind capability.
+        sysctls:
+        - name: net.ipv4.ip_unprivileged_port_start
+          value: "80"
       containers:
       - name: olympic-games-app
         # TODO: add the image of the application from the gitlab registry
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
         ports:
         - containerPort: 80
       # TODO: define imagePullSecrets to use a docker-registry secret and authorize Kubenetes 
+      volumes:
+      - name: tmp
+        emptyDir: {}
