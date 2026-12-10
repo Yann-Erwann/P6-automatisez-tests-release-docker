@@ -259,7 +259,7 @@ Les tests applicatifs, la validation de la CI et les analyses de sources démarr
 | --- | --- |
 | CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. La politique évalue les résultats SARIF. |
 | OSV-Scanner | Dépendances du verrou npm, du moteur de release et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
-| Gitleaks | Historique Git accessible depuis le commit qualifié. Toute détection bloque la publication, et le rapport SARIF partagé conserve la règle et l’emplacement. |
+| Gitleaks | Historique Git accessible depuis le commit qualifié. Le manifeste historique qui contient uniquement le nom de compte PostgreSQL fait l’objet d’un [faux positif documenté](adr/0005-controler-la-publication-des-images.md). Toute autre détection bloque la publication. Le rapport SARIF partagé indique la règle et l’emplacement des alertes. |
 | Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
 | zizmor et actionlint | Sécurité des workflows GitHub Actions et validité de leur configuration. |
 | Trivy, images | Paquets des images OCI, inventaire CycloneDX et occurrences élevées et critiques par image. |

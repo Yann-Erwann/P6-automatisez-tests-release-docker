@@ -33,6 +33,10 @@ Dependabot vérifie chaque semaine les références aux actions dans les workflo
 
 Une fois `CODEOWNERS` présent sur la branche cible, GitHub peut demander une revue à `@Yann-Erwann` pour les PR qui touchent `.github/`. La règle de `main` exige le contrôle **Autoriser la publication** et fixe le nombre d’approbations humaines obligatoires à zéro. Le modèle de PR invite l’auteur à préciser les contrôles exécutés et le point à relire. [CODEOWNERS](CODEOWNERS) · [Modèle de PR](pull_request_template.md) · [Règle de main](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/rules/29189663)
 
+## Lire le résultat de Gitleaks
+
+Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. Un seul faux positif est reconnu, à la ligne 3 de `back/k8s/secret.yaml` pour la règle `kubernetes-secret-yaml`. Le commit d’origine (`85ca57ab` sur GitHub, `00ebc3a` en local) contient uniquement le nom de compte `postgres` dans la clé `data.username`. Toute autre détection fait échouer le contrôle obligatoire. Pour examiner un échec, ouvrir le rapport SARIF expurgé du job et relever la règle et l’emplacement. [Décision de qualification](../adr/0005-controler-la-publication-des-images.md) · [Contrôle des sources](workflows/reusable-security.yml)
+
 ## Contrôles locaux
 
 Exécuter les commandes depuis la racine du dépôt. Dans le pipeline principal, le job **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)

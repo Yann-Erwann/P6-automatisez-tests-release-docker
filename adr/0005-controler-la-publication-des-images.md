@@ -20,6 +20,12 @@ La publication exige un push qualifié sur la branche par défaut. La recette ap
 
 La règle GitHub de `main` exige une pull request à jour et la réussite du contrôle **Autoriser la publication** émis par GitHub Actions. Elle s’applique aussi aux administrateurs. Au 10 décembre 2026, le nombre d’approbations humaines obligatoires est de zéro, y compris pour une PR générée avec un LLM. [Règle de branche](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/rules/29189663)
 
+## Faux positif Gitleaks dans le manifeste Kubernetes
+
+Le 10 décembre 2026, le responsable du dépôt a classé comme faux positif l’occurrence `kubernetes-secret-yaml` de `back/k8s/secret.yaml`, ligne 3. Dans le commit qui introduit ce manifeste, `data` contient une seule clé, `username`, dont la valeur décodée est le nom de compte `postgres`. Ce commit porte l’identifiant `00ebc3a` dans l’historique local et `85ca57ab` sur GitHub.
+
+La décision couvre cette seule combinaison de commit, chemin, règle et ligne. Toute autre détection bloque la publication. Le scanner examine aussi l’historique du manifeste depuis le commit approuvé. Si une révision en modifie ou en supprime le contenu, une nouvelle revue est nécessaire, même si une révision ultérieure restaure le fichier. Ce contrôle couvre les ajouts que Gitleaks peut manquer lorsqu’un diff ne contient qu’une partie du YAML. [Contrôle de l’historique](../.github/scripts/security/scan-git-secrets.sh)
+
 ## Exception de démarrage de PostgreSQL
 
 L’entrypoint officiel prépare les permissions du volume de données, puis démarre le serveur avec l’identité `postgres`. Lors de la recette, imposer cet utilisateur dès l’entrée a empêché la lecture d’un `PG_VERSION` restauré avec les droits `root:root 0600`. L’entrypoint a rétabli les droits et conservé les données témoins lors du redémarrage.
