@@ -257,6 +257,8 @@ Les tests et les analyses de sources commencent en parallèle. Après les tests,
 
 CodeQL et OSV bloquent à partir d’un score de sécurité de 7/10. Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, demande une revue. Trivy bloque les secrets détectés et les configurations élevées ou critiques. Un diagnostic actionlint, une alerte zizmor élevée ou une alerte ZAP élevée bloque aussi la publication.
 
+Une exception temporaire couvre le bootstrap PostgreSQL jusqu’au 9 janvier 2027 à 00 h 00 UTC. Trivy signale toujours le démarrage initial privilégié dans le Dockerfile de la base. Pour accepter cette occurrence, la CI vérifie aussi que le serveur PostgreSQL tourne sous le compte non privilégié `postgres` sur la candidate et sur l’image relue depuis GHCR. [Justification, périmètre et échéance](adr/0005-controler-la-publication-des-images.md#exception-de-démarrage-de-postgresql)
+
 Le **Bilan CI** relie chaque contrôle à son job. Les colonnes de gravité des images proviennent des rapports de la tentative qui a fait le scan. Un tiret indique qu’aucun décompte exploitable n’est disponible. Les rapports détaillés sont dans les artefacts du run. Les résultats SARIF compatibles apparaissent dans **Security → Code scanning** lorsque l’événement permet leur envoi. [Politique de qualification](adr/0005-controler-la-publication-des-images.md)
 
 ### Qualifier et publier les images sur GHCR

@@ -46,8 +46,9 @@ jobs:
   gate:
     name: Autoriser la publication
     needs: [test, sources, images]
-    if: ${{ !cancelled() }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
+    timeout-minutes: 3
     steps:
       - name: Exiger la réussite de chaque contrôle obligatoire
         env:

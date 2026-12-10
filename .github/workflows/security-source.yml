@@ -241,17 +241,47 @@ jobs:
           fi
           "$trivy" --config='' convert --format sarif --output "$RUNNER_TEMP/reports/trivy.sarif" "$report"
       - name: Appliquer la politique Trivy
+        shell: python
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          set -euo pipefail
-          jq -e --arg check "$CHECK" '
-            select(.SchemaVersion == 2) | [.Results[]? |
-              if $check == "secrets" then .Secrets[]? else .Misconfigurations[]? |
-              select(.Status == "FAIL" and (.Severity == "HIGH" or .Severity == "CRITICAL")) end] |
-            {policy: (if $check == "secrets" then "secrets détectés" else "IaC HIGH/CRITICAL" end), blocked: length}
-          ' "$RUNNER_TEMP/reports/trivy.json" > "$RUNNER_TEMP/reports/policy.json"
-          jq -e '.blocked == 0' "$RUNNER_TEMP/reports/policy.json"
+          import json
+          import os
+          from datetime import date, datetime, timezone
+          from pathlib import Path
+
+          directory = Path(os.environ['RUNNER_TEMP']) / 'reports'
+          report = json.loads((directory / 'trivy.json').read_text())
+          if report['SchemaVersion'] != 2 or not isinstance(report['Results'], list):
+              raise SystemExit('Rapport Trivy incomplet.')
+          if os.environ['CHECK'] == 'secrets':
+              count = sum(len(target.get('Secrets', [])) for target in report['Results'])
+              outcome = {'policy': 'secrets détectés', 'detected': count, 'excepted': 0, 'blocked': count}
+          elif os.environ['CHECK'] == 'infrastructure':
+              today = datetime.now(timezone.utc).date()
+              start, expiry = date(2026, 12, 10), date(2027, 1, 9)
+              active = start <= today < expiry
+              exception = {'rule': 'DS-0002', 'path': 'docker/workshop/postgres.Dockerfile', 'severity': 'HIGH',
+                           'validFromUTC': str(start), 'expiresExclusiveUTC': str(expiry), 'active': active, 'maxOccurrences': 1,
+                           'compensatingControl': 'PostgreSQL PID 1, UID postgres non nul, vérifié par smoke-image'}
+              detected = excepted = 0
+              for target in report['Results']:
+                  for finding in target.get('Misconfigurations', []):
+                      if finding['Status'] != 'FAIL' or finding['Severity'] not in ('HIGH', 'CRITICAL'):
+                          continue
+                      detected += 1
+                      if (active and excepted < exception['maxOccurrences']
+                              and target['Class'] == 'config' and target['Type'] == 'dockerfile'
+                              and target['Target'] == exception['path'] and finding['ID'] == exception['rule']
+                              and finding['Severity'] == exception['severity']):
+                          excepted += 1
+              outcome = {'policy': 'IaC HIGH/CRITICAL', 'evaluatedAtUTC': str(today), 'exception': exception,
+                         'detected': detected, 'excepted': excepted, 'blocked': detected - excepted}
+          else:
+              raise SystemExit('Contrôle Trivy inconnu.')
+          (directory / 'policy.json').write_text(json.dumps(outcome, ensure_ascii=False) + '\n')
+          print(json.dumps(outcome, ensure_ascii=False))
+          raise SystemExit(int(outcome['blocked'] > 0))
       - name: Conserver le rapport Trivy
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
