@@ -13,7 +13,7 @@ Les cinq tests Angular et les deux tests de services Java ont réussi en copie i
 
 Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans ont relevé des alertes critiques dans l’image Java et dans l’utilitaire `gosu` de l’image PostgreSQL. Leur traitement reste ouvert avant publication. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
-La CI de test utilise GitHub Actions. Le workflow définit un job pour chaque application et joint ses rapports JUnit à l’exécution. Les droits de publication sur GHCR et le déclencheur de release seront vérifiés aux étapes de livraison. [Workflow de test](.github/workflows/ci.yml) · [Décision de CI](adr/0002-executer-les-tests-avec-github-actions.md)
+GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, le job de publication peut transférer une image qualifiée vers GHCR. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/image.yml)
 
 ## Démarrer avec Docker Compose
 
@@ -231,8 +231,20 @@ Pour retrouver le détail d’un test, télécharger l’artefact `junit-<applic
 
 Pour réutiliser le même YAML dans un dépôt où une seule application se trouve à la racine, définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
 
-### Publication des images et releases à réaliser
+### Qualifier et publier les images sur GHCR
 
-Pour chaque application, le prochain job de build devra publier l’image avec une référence identifiant branche et SHA. Le job de release utilisera ensuite `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
+Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` par application. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 » dans PostgreSQL. Pour réutiliser cette CI dans un dépôt mono-application, conserver les deux workflows, les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
+
+Dans **Actions → Tests**, télécharger l’artefact `image-<application>-<sha>-<tentative>`. Le fichier `candidate.json` identifie la version, le commit et le digest du manifeste. Les fichiers `*.cdx.json` contiennent les SBOM CycloneDX et les fichiers `*.trivy.json` les rapports de vulnérabilités. L’image Olympic embarque hors du répertoire web les manifestes npm des bibliothèques présentes dans les chunks livrés. Le scan Workshop couvre les JAR du WAR et analyse aussi l’image PostgreSQL épinglée. Les métadonnées des bases Trivy datent l’analyse.
+
+Le résultat `eligibility.json` compte les alertes élevées et critiques. Une occurrence dans l’une de ces catégories suspend la publication de la candidate concernée. Un scan incomplet ou une recette HTTP en échec bloque également le transfert. Sur un push qualifié de la branche par défaut, ouvrir le résumé **Publier sur GHCR** pour retrouver le tag `b-<branche>-<sha>` et la référence `ghcr.io/<propriétaire>/<dépôt>/<application>@sha256:…`. Le nom d’application dans GHCR est `olympic-games` ou `workshop-organizer`. [Décision et contrôles](adr/0003-qualifier-les-images-avant-publication.md)
+
+Le scan du WAR ne qualifie pas toutes les bibliothèques internes du JavaScript précompilé de Swagger UI ni tous les avis propres à la JRE. Le scan d’exécution Olympic couvre les paquets système et npm livrés au navigateur. Les outils de compilation restent à examiner sur le verrou npm.
+
+La candidate qualifiée est conservée un jour pour le transfert. Après ce délai, une relance complète refait la qualification. Un tag existant avec le même digest peut être réutilisé. Un digest différent sur ce tag suspend la publication. Le job recharge depuis GHCR l’image identifiée par digest et répète sa recette HTTP.
+
+### Release à réaliser
+
+Le job de release devra utiliser `semantic-release` pour produire la release, son changelog et le tag d’image correspondant à la version. Le livrable final est un TXT ou PDF donnant accès aux deux applications industrialisées.
 
 Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)

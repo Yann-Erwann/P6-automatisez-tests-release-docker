@@ -1,4 +1,4 @@
-FROM eclipse-temurin:21-jdk-noble AS build
+FROM eclipse-temurin:21-jdk-noble@sha256:43151467884a80872f6b3683c08969a8d07188ce3d0c357da52bb7e931c350c1 AS build
 WORKDIR /workspace
 COPY gradlew settings.gradle build.gradle ./
 COPY gradle/wrapper/ gradle/wrapper/
@@ -6,7 +6,7 @@ COPY src/main/java/ src/main/java/
 COPY src/main/resources/ src/main/resources/
 RUN --mount=type=tmpfs,target=/root/.gradle sh gradlew --no-daemon bootWar
 
-FROM eclipse-temurin:21-jre-noble
+FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
 WORKDIR /app
 COPY --from=build /workspace/build/libs/*.war /app/workshop-organizer.war
 USER 10001:10001

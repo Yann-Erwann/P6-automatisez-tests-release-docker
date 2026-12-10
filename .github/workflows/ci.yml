@@ -14,7 +14,7 @@ jobs:
       spring-boot: ${{ matrix.app == 'spring-boot' && steps.result.outputs.row || '' }}
     strategy:
       fail-fast: false
-      matrix:
+      matrix: &projects
         include: >-
           ${{ fromJSON(vars.CI_TEST_PROJECTS ||
           '[{"app":"angular","path":"front"},{"app":"spring-boot","path":"back"}]') }}
@@ -112,3 +112,17 @@ jobs:
             echo '| --- | ---: | ---: | ---: |'
             printf '%s\n' "$ANGULAR" "$SPRING_BOOT" | sed '/^$/d'
           } >> "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: Image / ${{ matrix.app }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix: *projects
+    uses: ./.github/workflows/image.yml
+    with:
+      app: ${{ matrix.app }}
+      project-path: ${{ matrix.path }}
+    permissions:
+      contents: read
+      packages: write

@@ -4,6 +4,7 @@
 | --- | --- |
 | [ADR-0001 · Sécuriser les deux environnements Compose de recette](0001-securiser-les-environnements-compose.md) | Vérifiée le 9 décembre 2026 sur les deux environnements Compose, avec contrôle du réseau, des secrets, des droits SQL et de la restauration de données de recette. |
 | [ADR-0002 · Exécuter les tests avec GitHub Actions](0002-executer-les-tests-avec-github-actions.md) | Retenue pour le job de test de chaque application. |
+| [ADR-0003 · Qualifier les images avant publication](0003-qualifier-les-images-avant-publication.md) | GHCR retenu pour les candidates qualifiées de la branche par défaut. |
 
 La stratégie de release reste ouverte.
 

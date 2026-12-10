@@ -1,0 +1,85 @@
+name: Vérifier une image candidate
+description: Vérifie par HTTP les données servies par l’image locale dans un projet Compose temporaire.
+inputs:
+  app:
+    description: Type de projet, angular ou spring-boot
+    required: true
+  project-path:
+    description: Dossier du starter testé
+    required: true
+  image:
+    description: Tag local de l’image candidate déjà chargée
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Vérifier les données servies
+      shell: bash
+      env:
+        APP: ${{ inputs.app }}
+        PROJECT_PATH: ${{ inputs.project-path }}
+        CANDIDATE_IMAGE: ${{ inputs.image }}
+        OLYMPIC_PORT: '0'
+        WORKSHOP_PORT: '0'
+      run: |
+        set -euo pipefail
+        umask 077
+        starter=$(realpath -- "$PROJECT_PATH")
+        scratch=$(mktemp -d "$RUNNER_TEMP/p6-smoke-XXXXXXXX")
+        compose=()
+        cleanup() {
+          if (( ${#compose[@]} )); then
+            "${compose[@]}" down --volumes || echo "Échec du nettoyage du projet Compose temporaire." >&2
+          fi
+          rm -rf -- "$scratch"
+        }
+        trap cleanup EXIT
+
+        case "$APP" in
+          angular)
+            environment=olympic
+            service=web
+            port=80
+            endpoint=/assets/mock/olympic.json
+            ;;
+          spring-boot)
+            environment=workshop
+            service=app
+            port=8080
+            endpoint=/api/workshops
+            export WORKSHOP_DB_ADMIN_PASSWORD_FILE="$scratch/admin" WORKSHOP_DB_APP_PASSWORD_FILE="$scratch/app"
+            for secret in "$WORKSHOP_DB_ADMIN_PASSWORD_FILE" "$WORKSHOP_DB_APP_PASSWORD_FILE"; do
+              openssl rand -hex 32 | tr -d '\n' > "$secret"
+              chmod 0444 "$secret"
+            done
+            ;;
+          *) echo "Type de projet inconnu : $APP" >&2; exit 1 ;;
+        esac
+
+        cat > "$scratch/override.yml" <<YAML
+        services:
+          $service:
+            image: \${CANDIDATE_IMAGE:?}
+            build: !reset null
+        YAML
+        if [[ "$APP" == spring-boot ]]; then
+          export SMOKE_SCHEMA="$starter/db/00001_0.0.0_init_create.sql"
+          cat >> "$scratch/override.yml" <<'YAML'
+        configs:
+          starter_schema:
+            file: ${SMOKE_SCHEMA:?}
+        YAML
+        fi
+
+        project=${scratch##*/}
+        compose=(docker compose --env-file /dev/null -p "${project,,}"
+          -f "$GITHUB_WORKSPACE/docker/$environment/docker-compose.yml" -f "$scratch/override.yml")
+        "${compose[@]}" up --no-build --detach --wait --wait-timeout 180
+        address=$("${compose[@]}" port "$service" "$port")
+        curl --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused \
+          --max-time 10 --output "$scratch/response" "http://$address$endpoint"
+        if [[ "$APP" == angular ]]; then
+          cmp -- "$starter/src/assets/mock/olympic.json" "$scratch/response"
+        else
+          jq -e 'type == "array" and any(.[]; .name == "Workshop 1")' "$scratch/response" > /dev/null
+        fi

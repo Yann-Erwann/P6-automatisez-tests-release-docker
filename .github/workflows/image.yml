@@ -1,0 +1,175 @@
+name: Qualifier une image Docker
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        type: string
+        required: true
+      project-path:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Construire et vérifier
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      artifact: ${{ steps.candidate.outputs.artifact-id }}
+      image-name: ${{ steps.build.outputs.image-name }}
+    env:
+      APP: ${{ inputs.app }}
+      PROJECT_PATH: ${{ inputs.project-path }}
+    steps:
+      - name: Récupérer les sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Construire la candidate linux/amd64
+        id: build
+        run: |
+          set -euo pipefail
+          case "$APP" in
+            angular)
+              recipe=olympic
+              image=olympic-games
+              version=$(jq -er .version "$PROJECT_PATH/package.json")
+              ;;
+            spring-boot)
+              recipe=workshop
+              image=workshop-organizer
+              version=$(sed -nE "s/^version *= *['\"]([^'\"]+)['\"]$/\1/p" "$PROJECT_PATH/build.gradle")
+              ;;
+            *) echo "Projet inconnu : $APP" >&2; exit 1 ;;
+          esac
+          test -n "$version"
+          docker buildx create --use --driver docker-container
+          docker buildx build --platform linux/amd64 --provenance=false --sbom=false \
+            --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.opencontainers.image.version=$version" \
+            --output "type=oci,dest=$RUNNER_TEMP/candidate.tar" \
+            -f "docker/$recipe/Dockerfile" "$PROJECT_PATH"
+          mkdir "$RUNNER_TEMP/layout" "$RUNNER_TEMP/reports"
+          tar -xf "$RUNNER_TEMP/candidate.tar" -C "$RUNNER_TEMP/layout"
+          manifest=$(skopeo inspect --raw "oci:$RUNNER_TEMP/layout" | sha256sum)
+          digest="sha256:${manifest%% *}"
+          skopeo copy "oci:$RUNNER_TEMP/layout" "docker-daemon:p6-candidate:ci"
+          jq -n --arg app "$image" --arg version "$version" --arg sha "$GITHUB_SHA" --arg digest "$digest" \
+            '{application:$app, version:$version, commit:$sha, platform:"linux/amd64", digest:$digest}' \
+            > "$RUNNER_TEMP/reports/candidate.json"
+          printf 'digest=%s\nimage-name=%s\n' "$digest" "$image" >> "$GITHUB_OUTPUT"
+
+      - name: Vérifier les données servies par la candidate
+        uses: ./.github/actions/smoke-image
+        with:
+          app: ${{ inputs.app }}
+          project-path: ${{ inputs.project-path }}
+          image: p6-candidate:ci
+
+      - name: Produire le SBOM et examiner les vulnérabilités
+        id: scan
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/scan-image
+        with:
+          app: ${{ inputs.app }}
+          layout: ${{ runner.temp }}/layout
+          digest: ${{ steps.build.outputs.digest }}
+          reports: ${{ runner.temp }}/reports
+
+      - name: Joindre les preuves à cette exécution
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+      - name: Décider de la publication
+        env:
+          ELIGIBLE: ${{ steps.scan.outputs.eligible }}
+        run: |
+          if [[ "$ELIGIBLE" != true ]]; then
+            echo "::error::Publication suspendue. Consulter le rapport de vulnérabilités de la candidate."
+            exit 1
+          fi
+
+      - name: Transmettre la candidate qualifiée
+        id: candidate
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oci-${{ inputs.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/candidate.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  publish:
+    name: Publier sur GHCR
+    needs: build
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch && github.ref_type == 'branch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency: ghcr-${{ inputs.app }}-${{ github.ref }}-${{ github.sha }}
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Récupérer la recette de l’image publiée
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Récupérer la candidate qualifiée
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/qualified
+
+      - name: Publier et vérifier le manifeste par son empreinte
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE_NAME: ${{ needs.build.outputs.image-name }}
+          EXPECTED_DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          archive="oci-archive:$RUNNER_TEMP/qualified/candidate.tar"
+          manifest=$(skopeo inspect --raw "$archive" | sha256sum)
+          test "sha256:${manifest%% *}" = "$EXPECTED_DIGEST"
+          branch=$(printf '%s' "$GITHUB_REF_NAME" | LC_ALL=C tr -cs 'a-zA-Z0-9._-' '-' | cut -c1-60)
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
+          tag="b-$branch-$GITHUB_SHA"
+          printf '%s' "$GHCR_TOKEN" | skopeo login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
+          target="docker://$image:$tag"
+          if skopeo inspect --raw "$target" > "$RUNNER_TEMP/registry-manifest" 2> "$RUNNER_TEMP/registry-error"; then
+            echo "Tag déjà présent. Vérification du digest avant réutilisation."
+          elif grep -Eiq 'manifest unknown|name unknown' "$RUNNER_TEMP/registry-error"; then
+            skopeo copy --preserve-digests "$archive" "$target"
+            skopeo inspect --raw "$target" > "$RUNNER_TEMP/registry-manifest"
+          else
+            cat "$RUNNER_TEMP/registry-error" >&2
+            exit 1
+          fi
+          remote_manifest=$(sha256sum "$RUNNER_TEMP/registry-manifest")
+          if [[ "sha256:${remote_manifest%% *}" != "$EXPECTED_DIGEST" ]]; then
+            echo "::error::Le tag distant désigne une autre image."
+            exit 1
+          fi
+          skopeo copy "docker://$image@$EXPECTED_DIGEST" docker-daemon:p6-published:ci
+          printf 'Image publiée : `%s:%s`\n\nRéférence vérifiée : `%s@%s`\n' \
+            "$image" "$tag" "$image" "$EXPECTED_DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Vérifier l’image récupérée depuis GHCR
+        uses: ./.github/actions/smoke-image
+        with:
+          app: ${{ inputs.app }}
+          project-path: ${{ inputs.project-path }}
+          image: p6-published:ci
