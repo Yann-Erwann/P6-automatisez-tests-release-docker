@@ -28,7 +28,9 @@ SH
 
 FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
 RUN apt-get update --error-on=any \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends libc6 libc-bin locales \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade --no-install-recommends \
+         bsdutils libc-bin libc6 libblkid1 libexpat1 libmount1 libsmartcols1 \
+         libsqlite3-0 libssl3t64 libuuid1 libzstd1 locales mount openssl tar util-linux \
     && for package in libc6 libc-bin locales; do \
          dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.39-0ubuntu8.13 || exit 1; \
        done \
