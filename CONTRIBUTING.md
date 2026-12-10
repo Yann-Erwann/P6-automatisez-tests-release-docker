@@ -22,18 +22,19 @@ seule si un conteneur doit les lire.
 
 Depuis la racine, vérifier avant un commit que l’index correspond à la révision
 de référence des starters et que la copie de travail est propre sur ces chemins.
-La référence du 10 décembre 2026 intègre les manifestes npm d’Olympic ainsi
-que le build Gradle, le wrapper et l’adaptation de `NotionServiceTest` et
-`WorkshopServiceTest` à Mockito pour Spring Boot 4. Ces changements ont
-reçu une autorisation explicite. Tous les autres fichiers des starters ont
-été comparés à la livraison initiale. La référence désigne le même commit dans
+La référence du 10 décembre 2026 inclut les manifestes npm et le tsconfig
+d’Olympic pour Angular 22, le build et le wrapper Gradle ainsi que les deux
+adaptations de tests à Mockito pour Spring Boot 4. Elle inclut aussi le
+durcissement des trois Deployments Kubernetes fournis. Chaque modification
+a reçu une autorisation explicite. Les autres fichiers des starters ont été
+comparés à la référence précédente. La référence désigne le même commit dans
 les deux formats Git du projet. Les caches ignorés échappent à ce contrôle,
 d’où les builds en copie.
 
 ```bash
 case "$(git rev-parse --show-object-format)" in
-  sha1)   reference=d0747863343470d7169da4bcb3c1f9bd31002a6f ;;
-  sha256) reference=db2d6f998081ed1b43c597129bd912abf70420f85fd02328cda77c9f86d92f22 ;;
+  sha1)   reference=3145bf77616ca163270cb0b30a773e1e25c467e0 ;;
+  sha256) reference=d1f61d2cd0a709532f9ca7928f7795db42bd08994694ed8a220f113128cede14 ;;
 esac
 git diff --cached --exit-code "$reference" -- front/ back/ &&
 git diff --exit-code -- front/ back/ &&
