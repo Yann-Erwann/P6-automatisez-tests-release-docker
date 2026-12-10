@@ -63,6 +63,10 @@ docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/doc
 curl -fsS http://127.0.0.1:8080/api/workshops
 ```
 
+Pour tester le backend dans le navigateur, ouvrir [Swagger UI](http://127.0.0.1:8080/) sur le port de Workshop. En SSH, utiliser l’adresse locale indiquée pour ce port dans VS Code. Swagger UI charge le [fichier OpenAPI de recette](docker/workshop/openapi.yaml), également servi sous `/openapi.yaml`. Si le conteneur existe déjà, la commande Compose ci-dessus applique la configuration.
+
+Dans **GET /workshops**, cliquer sur **Try it out**, puis **Execute**. Pour tester une écriture, créer la notion « Tests API » avec **POST /notions**, puis l’atelier qui lui est associé avec **POST /workshops**. Les deux créations renvoient HTTP 200. Copier l’`id` de la réponse dans **GET /workshops/{workshopId}** pour relire l’atelier.
+
 Sur un volume neuf, la réponse inclut « Workshop 1 », lié à la notion « Docker ». Le port de l’API se règle avec `WORKSHOP_PORT` si 8080 est occupé. La base utilise le volume nommé `postgres_data` du projet Compose et communique sur le réseau interne. Pour arrêter les services en conservant les ateliers, utiliser la commande suivante.
 
 ```bash

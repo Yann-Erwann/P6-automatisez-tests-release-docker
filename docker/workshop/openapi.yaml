@@ -1,0 +1,172 @@
+openapi: 3.0.3
+info:
+  title: Workshop Organizer – API de recette
+  version: 0.2.4
+  description: |
+    Commencer par GET /workshops pour lire les ateliers présents dans PostgreSQL.
+    Pour tester une création, envoyer une notion avec POST /notions, puis utiliser
+    son nom dans POST /workshops. Reprendre l'identifiant retourné dans
+    GET /workshops/{workshopId}. Les deux POST écrivent dans la base sélectionnée.
+servers:
+  - url: /api
+    description: Backend qui sert cette page Swagger UI
+  - url: http://127.0.0.1:{port}/api
+    description: Accès local depuis un client HTTP
+    variables:
+      port:
+        default: '8080'
+        description: Port local publié par Docker ou transféré par VS Code
+paths:
+  /notions:
+    get:
+      tags: [Notions]
+      operationId: listNotions
+      summary: Lister les notions
+      responses:
+        '200':
+          description: Toutes les notions de la base
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Notion'
+              example: [{name: Docker}]
+    post:
+      tags: [Notions]
+      operationId: createNotion
+      summary: Enregistrer une notion
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Notion'
+            example: {name: Tests API}
+      responses:
+        '200':
+          description: Notion enregistrée
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Notion'
+              example: {name: Tests API}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /workshops:
+    get:
+      tags: [Ateliers]
+      operationId: listWorkshops
+      summary: Lister les ateliers et leurs notions
+      parameters:
+        - name: limit
+          in: query
+          description: Paramètre accepté. Le backend renvoie actuellement la liste complète.
+          schema:
+            type: integer
+            format: int32
+      responses:
+        '200':
+          description: Tous les ateliers de la base
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/Workshop'
+              example:
+                - {id: 2, name: Workshop 1, notions: [{name: Docker}]}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+    post:
+      tags: [Ateliers]
+      operationId: createWorkshops
+      summary: Créer un atelier
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/NewWorkshop'
+            examples:
+              avecNotion:
+                summary: Avec la notion créée par POST /notions
+                value: {name: Atelier de recette, notions: [{name: Tests API}]}
+              sansNotion:
+                summary: Sans notion associée
+                value: {name: Atelier libre, notions: []}
+      responses:
+        '200':
+          description: Atelier enregistré avec l'identifiant attribué par PostgreSQL
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workshop'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+  /workshops/{workshopId}:
+    get:
+      tags: [Ateliers]
+      operationId: showWorkshopById
+      summary: Consulter un atelier par identifiant
+      parameters:
+        - name: workshopId
+          in: path
+          required: true
+          description: Identifiant lu dans la liste des ateliers ou après une création
+          schema:
+            type: integer
+            format: int32
+          example: 2
+      responses:
+        '200':
+          description: Atelier trouvé. Si l'identifiant est absent, la réponse a un corps vide.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Workshop'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+components:
+  schemas:
+    Notion:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          example: Docker
+    NewWorkshop:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+          maxLength: 255
+          example: Atelier de recette
+        notions:
+          type: array
+          description: Notions existantes à associer par leur nom
+          items:
+            $ref: '#/components/schemas/Notion'
+    Workshop:
+      allOf:
+        - $ref: '#/components/schemas/NewWorkshop'
+        - type: object
+          required: [id]
+          properties:
+            id:
+              type: integer
+              format: int64
+              readOnly: true
+              example: 2
+  responses:
+    BadRequest:
+      description: Requête invalide (corps JSON ou paramètre incorrect)
+    UnsupportedMediaType:
+      description: Le corps de la requête doit être envoyé en application/json.
