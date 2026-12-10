@@ -91,7 +91,7 @@ Les deux dossiers fournis, `front/` et `back/`, restent intacts pendant le proje
 
 ### 1. Tester Angular dans une copie de travail
 
-Le verrou npm fixe Angular et sa CLI à **20.3.7**. Le README Angular cite encore Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^20.19.0 || ^22.12.0 || >=24.0.0`. L’exemple utilise la version 20.20.2 disponible via `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
+Le verrou npm fixe Angular à **20.3.36** et la CLI à **20.3.7**. Le README Angular cite encore Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^20.19.0 || ^22.12.0 || >=24.0.0`. L’exemple utilise la version 20.20.2 disponible via `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
 
 Depuis la racine du dépôt, créer une copie temporaire et y lancer les commandes Angular.
 
