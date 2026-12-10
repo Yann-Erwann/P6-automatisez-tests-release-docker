@@ -96,23 +96,6 @@ jobs:
             || '(rapport indisponible) | — | — | — |' }}
         run: echo "row=| $APP $CELLS" >> "$GITHUB_OUTPUT"
 
-  summary:
-    name: Résultats des tests
-    needs: test
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Afficher le tableau par application
-        env:
-          ANGULAR: ${{ needs.test.outputs.angular }}
-          SPRING_BOOT: ${{ needs.test.outputs.spring-boot }}
-        run: |
-          {
-            echo '| Application | Réussis | Échoués | Ignorés |'
-            echo '| --- | ---: | ---: | ---: |'
-            printf '%s\n' "$ANGULAR" "$SPRING_BOOT" | sed '/^$/d'
-          } >> "$GITHUB_STEP_SUMMARY"
-
   images:
     name: Image / ${{ matrix.app }}
     needs: test
@@ -127,21 +110,37 @@ jobs:
       contents: read
       packages: write
 
-  ghcr-summary:
-    name: Résultats GHCR
+  summary:
+    name: Bilan CI
     needs: [test, images]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     permissions:
       actions: read
     steps:
+      - name: Afficher les résultats des tests
+        env:
+          ANGULAR: ${{ needs.test.outputs.angular }}
+          SPRING_BOOT: ${{ needs.test.outputs.spring-boot }}
+        run: |
+          {
+            printf '### Tests\n\n'
+            echo '| Application | Réussis | Échoués | Ignorés |'
+            echo '| --- | ---: | ---: | ---: |'
+            printf '%s\n' "$ANGULAR" "$SPRING_BOOT" | sed '/^$/d'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: Lire les contrôles de cette exécution
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+          if ! gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
             --jq '.jobs[] | {name, run_attempt, conclusion, html_url, steps: [.steps[]? | {name, conclusion}]}' \
-            > "$RUNNER_TEMP/ghcr-jobs.jsonl"
+            > "$RUNNER_TEMP/ghcr-jobs.jsonl"; then
+            printf '### Images GHCR\n\nRésultats indisponibles. [Voir les jobs de cette exécution](%s/%s/actions/runs/%s).\n' \
+              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
 
       - name: Afficher le résultat par image
         shell: python
@@ -176,8 +175,9 @@ jobs:
               publish = jobs.get(f"Image / {app} / Publier sur GHCR", {})
               qualification = f'[Qualification]({build.get("html_url", run_url)})'
               if os.environ["TEST_RESULT"] != "success":
-                  tests = jobs.get("Résultats des tests", {})
-                  return "Bloquée par les tests", f'[Résultats des tests]({tests.get("html_url", run_url)})', False
+                  tests = [f'[{name}]({job["html_url"]})' for name, job in sorted(jobs.items())
+                           if name.startswith("Tests / ") and job["conclusion"] not in ("success", "skipped")]
+                  return "Bloquée par les tests", " · ".join(tests) or f"[Exécution]({run_url})", False
               if build.get("conclusion") != "success":
                   return "Qualification non validée", qualification, False
               if os.environ["PUBLISH_EXPECTED"] != "true":
@@ -197,7 +197,7 @@ jobs:
                   return "Publiée · contrôle fonctionnel en échec", control, True
               return "Publiée · contrôle fonctionnel non confirmé", control, True
 
-          rows = ["| Image | Résultat | Lien de contrôle |", "| --- | --- | --- |"]
+          rows = ["### Images GHCR", "", "| Image | Résultat | Lien de contrôle |", "| --- | --- | --- |"]
           for app in projects:
               status, control, published = result(app)
               for name in packages[app]:
@@ -206,5 +206,7 @@ jobs:
                       package = f'{repository.split("/")[1].lower()}/{name}'
                       image = f"[{image}]({repo_url}/pkgs/container/{quote(package, safe='')})"
                   rows.append(f"| {image} | {status} | {control} |")
+          table = "\n".join(rows)
+          print(table)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
-              print(*rows, sep="\n", file=summary)
+              print(table, file=summary)
