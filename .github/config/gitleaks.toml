@@ -1,0 +1,4 @@
+title = "Détection des secrets dans le dépôt P6"
+
+[extend]
+useDefault = true

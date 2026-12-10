@@ -1,0 +1,62 @@
+name: Publier les rapports de sécurité
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  code-scanning:
+    name: Transmettre les SARIF à Code Scanning
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      security-events: write
+    steps:
+      - name: Récupérer la révision à analyser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Télécharger les rapports de cette révision
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: source-*-${{ github.sha }}-*
+          path: ${{ runner.temp }}/source-artifacts
+
+      - name: Rassembler les derniers rapports complets pour cette révision
+        id: collect
+        shell: python
+        run: |
+          import json
+          import os
+          from pathlib import Path
+
+          base = Path(os.environ['RUNNER_TEMP'])
+          target = base / 'source-sarif'
+          target.mkdir()
+          revision = '-' + os.environ['GITHUB_SHA'] + '-'
+          latest = {}
+          for directory in (base / 'source-artifacts').iterdir():
+              category, attempt = directory.name.rsplit(revision, 1)
+              if category not in latest or int(attempt) > latest[category][0]:
+                  latest[category] = (int(attempt), directory)
+          for category, (_, directory) in latest.items():
+              if not (directory / 'policy.json').is_file():
+                  print(f'{category} : analyse incomplète')
+                  continue
+              (sarif,) = directory.glob('*.sarif')
+              report = json.loads(sarif.read_text())
+              (run,) = report['runs']
+              run.setdefault('automationDetails', {})['id'] = category + '/'
+              (target / (category + '.sarif')).write_text(json.dumps(report))
+          if not any(target.iterdir()):
+              raise SystemExit('Aucun rapport complet à transmettre.')
+
+      - name: Publier les catégories SARIF et attendre leur traitement
+        uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/source-sarif
+          wait-for-processing: true

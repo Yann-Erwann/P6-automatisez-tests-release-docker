@@ -1,0 +1,310 @@
+name: Vérifier la sécurité des sources
+
+on:
+  workflow_call:
+    inputs:
+      projects:
+        description: Matrice JSON des applications et de leurs chemins
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  codeql:
+    name: CodeQL / ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix: &projects
+        include: ${{ fromJSON(inputs.projects) }}
+    steps:
+      - &checkout
+        name: Récupérer la révision à analyser
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Copier la révision à analyser
+        env:
+          PROJECT: ${{ matrix.path }}
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/source" "$RUNNER_TEMP/reports"
+          git archive HEAD -- "$PROJECT" | tar -xf - -C "$RUNNER_TEMP/source"
+          printf 'CodeQL %s\n' 'action v4.39.6' > "$RUNNER_TEMP/reports/tool.txt"
+
+      - name: Installer le JDK 21 pour Workshop
+        if: matrix.app == 'spring-boot'
+        uses: ./.github/actions/setup-java
+        with: &java
+          project-path: ${{ matrix.path }}
+
+      - name: Initialiser la base CodeQL
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ matrix.app == 'angular' && 'javascript-typescript' || 'java-kotlin' }}
+          build-mode: ${{ matrix.app == 'angular' && 'none' || 'manual' }}
+          tools: linked
+          source-root: ${{ runner.temp }}/source
+          queries: security-extended
+
+      - name: Compiler la copie Java pour CodeQL
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
+        env:
+          GRADLE_TASK: classes
+        run: &gradle |
+          set -euo pipefail
+          arguments=(--no-daemon --no-build-cache)
+          if [[ "$GRADLE_TASK" == resolveRuntimeForOsv ]]; then
+            arguments+=(-I "$RUNNER_TEMP/resolve.gradle" --write-locks)
+          fi
+          log="$RUNNER_TEMP/source-gradle.log"
+          for delay in 0 20 60; do
+            sleep "$delay"
+            if bash gradlew "${arguments[@]}" "$GRADLE_TASK" > "$log" 2>&1; then
+              cat "$log"
+              exit 0
+            fi
+            cat "$log"
+            grep -Eiq 'status code (408|429|500|502|503|504)|connection reset|timed out' "$log" || exit 1
+          done
+          exit 1
+
+      - name: Produire le rapport CodeQL
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          output: ${{ runner.temp }}/reports
+          checkout_path: ${{ runner.temp }}/source
+          upload: never
+          upload-database: false
+          category: source-codeql-${{ matrix.app }}
+
+      - name: Appliquer la politique CodeQL (CVSS ≥ 7)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: codeql-score
+
+      - name: Conserver le rapport CodeQL
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-codeql-${{ matrix.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  osv:
+    name: OSV-Scanner / ${{ matrix.app }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix: *projects
+    env:
+      PROJECT: ${{ matrix.path }}
+    steps:
+      - *checkout
+
+      - name: Installer OSV-Scanner
+        uses: ./.github/actions/source-tool
+        with:
+          tool: osv-scanner
+
+      - name: Installer le JDK 21 pour Workshop
+        if: matrix.app == 'spring-boot'
+        uses: ./.github/actions/setup-java
+        with: *java
+
+      - name: Vérifier le verrou npm
+        if: matrix.app == 'angular'
+        run: |
+          jq -e '[.packages | to_entries[] | select(.key != "" and (.value.version | type == "string"))] | length > 0' \
+            "$PROJECT/package-lock.json" > /dev/null
+
+      - name: Préparer la copie Gradle et son verrou runtimeClasspath
+        if: matrix.app == 'spring-boot'
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/source"
+          mkdir "$work"
+          git archive HEAD -- "$PROJECT" | tar -xf - -C "$work"
+          cd "$work/$PROJECT"
+          cat > "$RUNNER_TEMP/resolve.gradle" <<'GRADLE'
+          allprojects {
+              plugins.withId('java') {
+                  def runtime = configurations.named('runtimeClasspath')
+                  runtime.configure { resolutionStrategy.activateDependencyLocking() }
+                  tasks.register('resolveRuntimeForOsv') {
+                      doLast { runtime.get().resolve() }
+                  }
+              }
+          }
+          GRADLE
+
+      - name: Résoudre le graphe Gradle runtimeClasspath
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
+        env:
+          GRADLE_TASK: resolveRuntimeForOsv
+        run: *gradle
+
+      - name: Vérifier et conserver le verrou runtimeClasspath
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
+        run: |
+          grep -Eq '^[^:#=]+:[^:=]+:[^=]+=runtimeClasspath$' gradle.lockfile
+          cp gradle.lockfile "$RUNNER_TEMP/reports/gradle.lockfile"
+
+      - name: Analyser le verrou de l’application avec OSV-Scanner
+        uses: ./.github/actions/scan-lockfile
+        with:
+          lockfile: >-
+            ${{ matrix.app == 'angular' && format('{0}/package-lock.json', matrix.path)
+              || format('{0}/reports/gradle.lockfile', runner.temp) }}
+          gradle-manifest: ${{ matrix.app == 'spring-boot' && format('{0}/build.gradle', matrix.path) || '' }}
+
+      - name: Appliquer la politique OSV (CVSS ≥ 7)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: osv-score
+
+      - name: Conserver le rapport OSV
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-osv-${{ matrix.app }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  osv-release:
+    name: OSV-Scanner / release-tooling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - *checkout
+
+      - name: Installer OSV-Scanner
+        uses: ./.github/actions/source-tool
+        with:
+          tool: osv-scanner
+
+      - name: Vérifier le verrou du moteur de release
+        working-directory: .github/scripts/release
+        run: |
+          jq -e --slurpfile manifest package.json '
+            def pinned(name):
+              .packages["node_modules/" + name].version as $locked
+              | ($locked | type == "string" and length > 0) and
+                $locked == $manifest[0].devDependencies[name] and $locked == .packages[""].devDependencies[name];
+            .lockfileVersion >= 3 and
+            pinned("@semantic-release/core") and pinned("@semantic-release/github") and pinned("semver") and
+            .packages["node_modules/semantic-release"] == null and
+            .packages["node_modules/@semantic-release/npm"] == null
+          ' package-lock.json > /dev/null
+
+      - name: Analyser le verrou de la release avec OSV-Scanner
+        uses: ./.github/actions/scan-lockfile
+        with:
+          lockfile: .github/scripts/release/package-lock.json
+
+      - name: Appliquer la politique OSV (CVSS ≥ 7)
+        uses: ./.github/actions/source-policy
+        with:
+          policy: osv-score
+
+      - name: Conserver le rapport OSV du moteur de release
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-osv-release-tooling-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  gitleaks:
+    name: Gitleaks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer l’historique de la révision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Installer Gitleaks
+        uses: ./.github/actions/source-tool
+        with:
+          tool: gitleaks
+
+      - name: Rechercher les secrets dans l’historique Git
+        run: bash .github/scripts/security/scan-git-secrets.sh
+
+      - name: Refuser la publication en présence de secrets
+        uses: ./.github/actions/source-policy
+        with:
+          policy: all
+
+      - name: Conserver le rapport Gitleaks expurgé
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-gitleaks-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
+
+  trivy:
+    name: Trivy / ${{ matrix.check }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [secrets, infrastructure]
+    steps:
+      - *checkout
+
+      - name: Installer Trivy
+        uses: ./.github/actions/source-tool
+        with:
+          tool: trivy
+
+      - name: Examiner la révision Git avec Trivy
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/reports/trivy.json"
+          trivy="$RUNNER_TEMP/source-tools/trivy"
+          mkdir "$RUNNER_TEMP/source"
+          git archive HEAD | tar -xf - -C "$RUNNER_TEMP/source"
+          config="$GITHUB_WORKSPACE/.github/config/trivy.yaml"
+          cd "$RUNNER_TEMP/source"
+          if [[ "$CHECK" == secrets ]]; then
+            "$trivy" --config "$config" fs --scanners secret --output "$RUNNER_TEMP/raw-secrets.json" .
+            # Ne conserver ni valeur détectée ni extrait de source dans les preuves.
+            jq '{SchemaVersion, ArtifactName, ArtifactType, Results: [.Results[]? | {Target, Class, Type,
+              Secrets: [.Secrets[]? | {RuleID, Category, Severity, Title, StartLine, EndLine}]}]}' \
+              "$RUNNER_TEMP/raw-secrets.json" > "$report"
+          else
+            "$trivy" --config "$config" fs --scanners misconfig --skip-files '**/*.dockerignore' --include-non-failures \
+              --output "$report" .
+            jq -e 'any(.Results[]?; .Class == "config" and (.MisconfSummary | (.Successes + .Failures + .Exceptions) > 0))' \
+              "$report" > /dev/null
+          fi
+          "$trivy" --config "$config" convert --format sarif --output "$RUNNER_TEMP/reports/trivy.sarif" "$report"
+
+      - name: Appliquer la politique Trivy
+        env:
+          CHECK: ${{ matrix.check }}
+        run: python3 .github/scripts/security/trivy-policy.py
+
+      - name: Conserver le rapport Trivy
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: source-trivy-${{ matrix.check }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/reports/
+          if-no-files-found: error
