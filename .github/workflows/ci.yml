@@ -155,6 +155,7 @@ jobs:
           import os
           from pathlib import Path
           from urllib.parse import quote
+          from urllib.request import Request, urlopen
 
           packages = {"angular": ["olympic-games"], "spring-boot": ["workshop-organizer", "workshop-postgres"]}
           projects = [p["app"] for p in json.loads(os.environ["PROJECTS"])] if os.environ["PROJECTS"] else packages
@@ -173,7 +174,7 @@ jobs:
           def result(app):
               build = jobs.get(f"Image / {app} / Construire et vérifier", {})
               publish = jobs.get(f"Image / {app} / Publier sur GHCR", {})
-              qualification = f'[Qualification]({build.get("html_url", run_url)})'
+              qualification = f'[Voir le contrôle CI]({build.get("html_url", run_url)})'
               if os.environ["TEST_RESULT"] != "success":
                   tests = [f'[{name}]({job["html_url"]})' for name, job in sorted(jobs.items())
                            if name.startswith("Tests / ") and job["conclusion"] not in ("success", "skipped")]
@@ -184,7 +185,7 @@ jobs:
                   return "Qualifiée · publication non prévue", qualification, False
               if not publish or publish["run_attempt"] < build["run_attempt"]:
                   return "Publication non confirmée", f"[Exécution]({run_url})", False
-              control = f'[Contrôle GHCR]({publish["html_url"]})'
+              control = f'[Voir le contrôle CI]({publish["html_url"]})'
               steps = {step["name"]: step["conclusion"] for step in publish["steps"]}
               if steps.get("Publier et vérifier le manifeste par son empreinte") != "success":
                   return "Publication non confirmée", control, False
@@ -197,15 +198,23 @@ jobs:
                   return "Publiée · contrôle fonctionnel en échec", control, True
               return "Publiée · contrôle fonctionnel non confirmé", control, True
 
-          rows = ["### Images GHCR", "", "| Image | Résultat | Lien de contrôle |", "| --- | --- | --- |"]
+          def registry_link(name, published):
+              package = f'{repository.split("/")[1].lower()}/{name}'
+              url = f"{repo_url}/pkgs/container/{quote(package, safe='')}"
+              if published:
+                  return f"[Voir l’image sur GHCR]({url})"
+              try:
+                  with urlopen(Request(url, method="HEAD"), timeout=5):
+                      return f"[Voir les versions déjà publiées]({url})"
+              except OSError:
+                  return "Fiche publique indisponible"
+
+          rows = ["### Images GHCR", "", "| Image | Résultat de cette exécution | Registre GHCR | Contrôle CI |",
+                  "| --- | --- | --- | --- |"]
           for app in projects:
               status, control, published = result(app)
               for name in packages[app]:
-                  image = f"`{name}`"
-                  if published:
-                      package = f'{repository.split("/")[1].lower()}/{name}'
-                      image = f"[{image}]({repo_url}/pkgs/container/{quote(package, safe='')})"
-                  rows.append(f"| {image} | {status} | {control} |")
+                  rows.append(f"| `{name}` | {status} | {registry_link(name, published)} | {control} |")
           table = "\n".join(rows)
           print(table)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
