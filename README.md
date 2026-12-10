@@ -13,7 +13,7 @@ Les cinq tests Angular et les deux tests de services Java ont réussi en copie i
 
 Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans initiaux ont relevé des alertes critiques dans le WAR et dans `gosu`. Le workflow qualifie désormais Spring Boot 4 avec la base PostgreSQL corrigée et conserve le résultat pour chaque commit. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
 
-GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, la publication dans GHCR exige la réussite des contrôles de sources, des tests et de la qualification de toutes les images. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/image.yml)
+GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, la publication dans GHCR exige la réussite des contrôles de sources, des tests et de la qualification de toutes les images. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/reusable-container.yml)
 
 ## Démarrer avec Docker Compose
 
@@ -227,34 +227,43 @@ Le [lanceur](.github/scripts/tests/run-tests.py) détecte Angular ou Spring Boot
 
 Le lanceur écrit les rapports JUnit XML sous `.artifacts/test-results/`, dans `angular/` ou `spring-boot/` selon la suite. Git ignore ces résultats locaux. Chaque exécution efface les anciens XML de la suite sélectionnée. Une assertion en échec produit un rapport frais et un code de sortie non nul. Une dépendance manquante interrompt le lancement avec un diagnostic. Le code zéro confirme que la commande a réussi et qu’au moins un cas de test figure dans les rapports.
 
+Depuis la racine, exécuter les tests du lanceur.
+
+```bash
+python3 -B -m unittest discover -s .github/tests/integration -v
+```
+
+La suite Python simule npm et Gradle dans un dépôt temporaire et vérifie les codes de sortie et les fichiers JUnit.
+
 ### Vérifier les tests dans GitHub Actions
 
-À chaque push et à chaque ouverture ou mise à jour de pull request, le job **Tests / Moteur de release** vérifie l’outillage de publication en parallèle des suites applicatives. Chaque job applicatif copie son projet dans le dossier temporaire du runner et appelle directement ses outils. Un échec de l’un de ces contrôles bloque la qualification des images. [Workflow GitHub Actions](.github/workflows/tests.yml)
+Sur chaque push et chaque PR, **Tests** exécute les suites Angular et Spring Boot en copie temporaire. En parallèle, **Validation CI** vérifie les workflows, les actions et les outils de livraison. Les images attendent la réussite des deux. [Tests applicatifs](.github/workflows/reusable-tests.yml) · [Validation CI](.github/workflows/ci-validation.yml) · [Commandes locales et arborescence](.github/README.md)
 
 | Job | Commandes de test | Fichiers qui déterminent la clé du cache de dépendances |
 | --- | --- | --- |
 | `Tests / angular` | `npm ci` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
 | `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
-| `Tests / Moteur de release` | `npm ci` puis `npm test` avec Node.js 26.15.0 | `release/package-lock.json` |
+| `Validation CI / Moteur de release` | `npm ci` puis `npm test` avec Node.js 26.15.0 | `.github/scripts/release/package-lock.json` |
 
-Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le job final **Bilan CI** regroupe les tableaux **Tests**, **Sécurité** et **Images GHCR** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
+Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le [bilan final](.github/workflows/reusable-summary.yml) regroupe les tableaux **Tests**, **Validation de la CI**, **Sécurité**, **Images GHCR** et **Releases sémantiques** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
 
 Pour retrouver le détail d’un test, télécharger l’artefact `junit-<application>-<sha>-<tentative>` de la même exécution. Sur une pull request, le SHA correspond à la fusion de test avec la branche cible. Pour vérifier le cache, retrouver la même clé lors de deux exécutions successives sur la même branche et consulter l’étape de préparation de Node.js ou du JDK. [Artefacts GitHub Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)
 
-Pour réutiliser le même YAML dans un dépôt où une seule application se trouve à la racine, définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
+Pour réutiliser le workflow de tests dans un dépôt où une seule application se trouve à la racine, conserver le contenu de `.github/`, puis définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
 
 ### Lire les contrôles de sécurité
 
-Les tests et les analyses de sources commencent en parallèle. Après les tests, le workflow construit les candidates et exécute leur recette HTTP. **Trivy et SBOM** et **DAST ZAP passif** récupèrent les archives de cette construction par leur identifiant et vérifient les digests. Le job **Autoriser la publication** exige que tous les tests et contrôles obligatoires aient réussi. Une erreur de scanner ou l’absence d’un résultat obligatoire bloque la publication. Le tag d’un commit déjà publié continue de désigner son digest.
+Les tests applicatifs, la validation de la CI et les analyses de sources démarrent en parallèle. Une nouvelle révision de PR annule celle en cours pour cette PR. Chaque push a sa propre exécution. Après les tests applicatifs et la validation de la CI, le workflow construit les images candidates et exécute leur recette HTTP. **Trivy et SBOM** et **DAST ZAP passif** récupèrent les archives de cette construction par leur identifiant et vérifient les digests. Le job **Autoriser la publication** exige que tous les tests et contrôles obligatoires aient réussi. Une erreur de scanner ou l’absence d’un résultat obligatoire bloque la publication. Le tag d’un commit déjà publié continue de désigner son digest.
 
 | Contrôle | Ce qu’il examine |
 | --- | --- |
 | CodeQL | Code Java et JavaScript/TypeScript des projets sélectionnés. La politique évalue les résultats SARIF. |
 | OSV-Scanner | Dépendances du verrou npm, du moteur de release et dépendances Java réellement résolues dans `runtimeClasspath` par Gradle dans une copie temporaire. |
+| Gitleaks | Historique Git accessible depuis le commit qualifié. Toute détection bloque la publication, et le rapport SARIF partagé conserve la règle et l’emplacement. |
 | Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
 | zizmor et actionlint | Sécurité des workflows GitHub Actions et validité de leur configuration. |
 | Trivy, images | Paquets des images OCI, inventaire CycloneDX et occurrences élevées et critiques par image. |
-| OWASP ZAP | Réponses aux requêtes de lecture prédéfinies du site Olympic et de l’API Workshop. ZAP observe ce trafic dans un réseau Docker interne avec des données éphémères. |
+| OWASP ZAP | Réponses aux requêtes de lecture prédéfinies du site Olympic et de l’API Workshop. Les [surcharges Compose de recette](.github/config/dast/) isolent ce trafic sur un réseau interne avec des données éphémères. |
 
 CodeQL et OSV bloquent à partir d’un score de sécurité de 7/10. Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, demande une revue. Trivy bloque les secrets détectés et les configurations élevées ou critiques. Un diagnostic actionlint, une alerte zizmor élevée ou une alerte ZAP élevée bloque aussi la publication.
 
@@ -282,7 +291,7 @@ Après la recette des images relues depuis GHCR, **Signer et attester** signe ch
 
 ```bash
 repo=Yann-Erwann/P6-automatisez-tests-release-docker
-workflow="$repo/.github/workflows/release.yml"
+workflow="$repo/$(bash .github/scripts/security/publication-signer.sh "$COMMIT")"
 for predicate in https://slsa.dev/provenance/v1 https://cyclonedx.org/bom; do
   gh attestation verify "oci://$IMAGE" --repo "$repo" --bundle-from-oci --signer-workflow "$workflow" \
     --signer-digest "$COMMIT" --source-digest "$COMMIT" --source-ref refs/heads/main --predicate-type "$predicate"
@@ -291,27 +300,30 @@ cosign verify --certificate-identity "https://github.com/$workflow@refs/heads/ma
   --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-github-workflow-sha "$COMMIT" "$IMAGE"
 ```
 
-Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, le workflow **Réanalyser les images publiées** retrouve les trois images du dernier push réussi sur la branche par défaut et les analyse par digest avec les bases Trivy du jour. Pour chaque digest, il vérifie dans GHCR la signature Cosign et les attestations de provenance SLSA et de SBOM CycloneDX du workflow et du commit de publication. L’identifiant d’image du SBOM signé doit correspondre au digest de configuration du manifeste OCI. Une preuve absente ou invalide, ou une vulnérabilité élevée ou critique, fait échouer la surveillance. Les rapports et les références de publication sont conservés dans les artefacts du run. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
+Exécuter ces commandes depuis une copie du dépôt qui contient le commit de publication. Le script retrouve le chemin du signataire dans cette révision. Renseigner `IMAGE` avec la référence par digest et `COMMIT` avec le SHA GitHub complet. Chaque lundi à 05 h 27 UTC, ou sur lancement manuel, le workflow **Réanalyser les images publiées** retrouve les trois images du dernier push réussi sur la branche par défaut et les analyse par digest avec les bases Trivy du jour. Pour chaque digest, il vérifie dans GHCR la signature Cosign et les attestations de provenance SLSA et de SBOM CycloneDX du workflow et du commit de publication. L’identifiant d’image du SBOM signé doit correspondre au digest de configuration du manifeste OCI. Une preuve absente ou invalide, ou une vulnérabilité élevée ou critique, fait échouer la surveillance. Les rapports et les références de publication sont conservés dans les artefacts du run. [Workflow de surveillance](.github/workflows/security-scheduled.yml)
 
 ### Produire les releases sémantiques
 
-Après la publication, la recette et les attestations d’un push qualifié sur `main`, le job **Release sémantique** exécute le moteur officiel `@semantic-release/core` 1.0.0 avec Node.js 26.15.0 et le plugin de la mission `@semantic-release/github` 12.0.11. Cette pile explicite applique SemVer 2.0.0 sans installer le profil de publication npm inutilisé. Olympic et Workshop possèdent des historiques indépendants : `olympic-v<version>` et `workshop-v<version>`. Le plugin attribue un commit à Olympic lorsqu’il touche `front/` ou `docker/olympic/`, et à Workshop lorsqu’il touche `back/` ou `docker/workshop/`.
+Sur un push qualifié de la branche par défaut, la CI appelle la livraison dans la même exécution. Pour chaque application, le workflow transmet à la publication la référence de la candidate déjà testée. Workshop reçoit aussi celle de PostgreSQL. [Orchestration de la livraison](.github/workflows/cd.yml)
 
-`feat` produit une version mineure, `fix` ou `perf` un correctif et `BREAKING CHANGE` une version majeure. Les autres types ne publient pas seuls une application. Comme aucun tag historique n’existe, la première release réelle de chaque application sera `1.0.0`. Cette valeur remplace dans les actifs de packaging les versions de starter `0.1.3` et `0.2.4`, sans écrire dans les originaux.
+Le job **Release sémantique** démarre après publication, recette depuis GHCR et attestations. Il installe avec Node.js 26.15.0 les dépendances verrouillées dans `.github/scripts/release/`, contrôle les versions de `semver` et de `@semantic-release/github`, puis vérifie les signatures npm des dépendances installées. [Workflow de release](.github/workflows/reusable-release.yml) · [Manifeste](.github/scripts/release/package.json) · [Lockfile](.github/scripts/release/package-lock.json)
 
-Chaque GitHub Release contient son changelog, le ou les SBOM CycloneDX, `release-metadata.json` et une copie de `package.json` et `package-lock.json`, ou de `build.gradle`, portant la version calculée. Le même numéro est ajouté dans GHCR au digest déjà qualifié. Workshop applique ce tag à l’API et à PostgreSQL. Un tag existant est réutilisé seulement s’il désigne ce digest ; toute collision bloque la release. [Décision de version](adr/0006-versionner-independamment-les-applications.md) · [Configuration](release/)
+1. **Contrôler la reprise de la release avec semver** sélectionne le dernier tag de l’application avec `semver.rcompare`. Si le dernier tag appartient au commit courant ou à un de ses ancêtres, l’étape vérifie le changelog, les manifestes, les SBOM et les digests associés aux tags GHCR de cette release. Un tag sur un commit descendant marque l’exécution comme dépassée. Un tag sur un historique divergent ou une release incomplète bloque le job. [Contrôles de reprise](.github/scripts/release/release-evidence.mjs)
+2. **Publier la release avec @semantic-release/github** appelle directement `@semantic-release/core`. Le YAML déclare la branche, le format du tag et les plugins. Le plugin applicatif filtre les commits par chemins, prépare les fichiers de la release et applique aux images qualifiées le tag de version. Le plugin GitHub `12.0.11` publie ensuite la release et joint les fichiers. [Plugin applicatif](.github/scripts/release/release-plugin.mjs) · [Workflow de release](.github/workflows/reusable-release.yml)
 
-Lors d’une relance, le moteur ne considère pas la release comme terminée sur la seule présence du tag Git. Il contrôle aussi l’état GitHub, les actifs obligatoires, leurs empreintes et versions, puis les tags GHCR. Une release partielle ou un tag placé sur une histoire divergente bloque la reprise pour éviter d’afficher une preuve incomplète comme publiée.
+Les tags `olympic-v<version>` couvrent `front/` et `docker/olympic/`. Les tags `workshop-v<version>` couvrent `back/` et `docker/workshop/`. Le moteur utilise `semver` pour incrémenter chaque version au niveau indiqué par les Conventional Commits. Une fonctionnalité (`feat`) entraîne une version mineure, un correctif (`fix` ou `perf`) une version corrective et un changement incompatible (`BREAKING CHANGE`) une version majeure. En l’absence de tag antérieur, la première version publiable est `1.0.0`.
 
-Pour vérifier localement le moteur sans publier :
+Chaque GitHub Release contient le changelog, les SBOM CycloneDX, `release-metadata.json` et une copie versionnée de `package.json` et `package-lock.json` pour Olympic, ou de `build.gradle` pour Workshop. Le tag GHCR correspondant pointe sur le digest qualifié. Workshop applique le même tag à l’API et à PostgreSQL. Une collision avec un tag d’image qui désigne un autre digest bloque la release. [Décision de version](adr/0006-versionner-independamment-les-applications.md)
+
+Depuis la racine, ces commandes exécutent la suite locale complète, y compris les scénarios avec un historique Git temporaire. [Tests unitaires du plugin](.github/tests/unit/release-plugin.test.mjs) · [Tests d’intégration de la release](.github/tests/integration/release.test.mjs)
 
 ```bash
-cd release
+cd .github/scripts/release
 mise exec node@26.15.0 -- npm ci --ignore-scripts --no-audit --no-fund
 mise exec node@26.15.0 -- npm audit signatures
-mise exec node@26.15.0 -- npm test
+P6_GIT_INTEGRATION=true mise exec node@26.15.0 -- npm test
 ```
 
-La configuration locale et un dry-run ne prouvent pas la publication. Après fusion, ouvrir les deux releases, comparer leur SHA et leurs actifs aux artefacts de qualification, puis relire dans GHCR les tags `1.0.0` par digest. Le livrable final reste un TXT ou PDF donnant accès aux deux applications industrialisées.
+Pour vérifier une publication, rapprocher le commit et les fichiers de la GitHub Release des rapports de qualification, puis relire chaque tag de version dans GHCR pour contrôler son digest. Le livrable final reste un TXT ou PDF donnant accès aux deux applications industrialisées.
 
 Pour préparer une contribution, consulter les règles de protection du starter et les conventions de branche et de commit. [Conventions de contribution](CONTRIBUTING.md)

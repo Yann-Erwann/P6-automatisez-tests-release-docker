@@ -1,0 +1,96 @@
+# Olympic et Workshop · CI/CD
+
+Ce dépôt industrialise Olympic Participation Tracker (Angular et Nginx) et Workshop Organizer (Spring Boot et PostgreSQL). Pour démarrer les applications avec Docker, exécuter leurs tests ou contrôler une image sur GHCR, consulter le [guide du projet](../README.md).
+
+## Organisation de `.github/`
+
+| Répertoire | Contenu |
+| --- | --- |
+| [workflows/](workflows/) | Déclenchement de la CI, validation de la CI, livraison et workflows réutilisables. |
+| [actions/](actions/) | Préparation de [Java](actions/setup-java/), de [Node.js](actions/setup-node/) et de [Docker](actions/setup-docker/), construction et contrôles partagés. |
+| [scripts/](scripts/) | [Construction](scripts/build/), [lanceur de tests](scripts/tests/), [sécurité](scripts/security/) et [release](scripts/release/). |
+| [tests/](tests/) | [Tests unitaires](tests/unit/), [intégration](tests/integration/), [données de test](tests/fixtures/) et [événements GitHub](tests/events/). |
+| [config/](config/) | Politiques et paramètres de [zizmor](config/zizmor.yml), [Gitleaks](config/gitleaks.toml), [Trivy](config/trivy.yaml), [ZAP passif](config/zap.yaml) et [actionlint](config/actionlint.yaml). |
+
+## Où modifier la CI
+
+| Besoin | Où intervenir |
+| --- | --- |
+| Déclencher le pipeline ou modifier le contrôle **Autoriser la publication** | [ci.yml](workflows/ci.yml) |
+| Valider le pipeline lui-même | [ci-validation.yml](workflows/ci-validation.yml) · [Configuration d’actionlint](actionlint.yaml) |
+| Exécuter les tests applicatifs et qualifier les images | [Tests et JUnit](workflows/reusable-tests.yml) · [Construction et recette](workflows/reusable-container.yml) · [Actions composites](actions/) |
+| Modifier un contrôle ou ses paramètres | [Analyses des sources](workflows/reusable-security.yml) · [DAST passif](workflows/reusable-dast.yml) · [Envoi des rapports](workflows/reusable-security-reports.yml) · [Surcharges Compose DAST et exception Trivy](config/) |
+| Livrer les candidates qualifiées | [Distribution par application](workflows/cd.yml) · [Publication GHCR, attestations et release](workflows/reusable-release.yml) |
+| Suivre ce qui a été livré | [Bilan de l’exécution](workflows/reusable-summary.yml) · [Réanalyse périodique des images publiées](workflows/security-scheduled.yml) |
+
+Les suites Angular et Spring Boot se trouvent dans `front/` et `back/`. Le lanceur commun les exécute et collecte leurs rapports JUnit. Les tests de la CI elle-même sont regroupés sous `tests/`. Les cas unitaires couvrent notamment les règles Trivy et le plugin de release. Les cas d’intégration exercent le lanceur, les conditions de publication et la transmission des candidates. Les jeux de données SARIF et les événements GitHub simulés ont chacun leur répertoire. [Lanceur commun](scripts/tests/run-tests.py) · [Tests unitaires](tests/unit/) · [Tests d’intégration](tests/integration/) · [Échantillons SARIF](tests/fixtures/) · [Événements](tests/events/)
+
+Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie aussi les anciennes publications en retrouvant leur signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
+
+## Revue des changements
+
+Dependabot vérifie chaque semaine les références aux actions dans les workflows et dans les actions composites locales. Il propose les versions ordinaires au moins sept jours après leur publication. Ce délai concerne uniquement les montées de version. [Configuration Dependabot](dependabot.yml) · [Délai et mises à jour de sécurité](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown)
+
+Une fois `CODEOWNERS` présent sur la branche cible, GitHub peut demander une revue à `@Yann-Erwann` pour les PR qui touchent `.github/`. La règle de `main` exige le contrôle **Autoriser la publication** et fixe le nombre d’approbations humaines obligatoires à zéro. Le modèle de PR invite l’auteur à préciser les contrôles exécutés et le point à relire. [CODEOWNERS](CODEOWNERS) · [Modèle de PR](pull_request_template.md) · [Règle de main](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/rules/29189663)
+
+## Contrôles locaux
+
+Exécuter les commandes depuis la racine du dépôt. Dans le pipeline principal, le job **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)
+
+| Outil | Ce qu’il permet de vérifier dans ce projet |
+| --- | --- |
+| actionlint | Validité des expressions GitHub Actions, dépendances entre jobs et appels de workflows réutilisables. |
+| zizmor | Sécurité des workflows et actions composites, notamment leurs permissions et l’utilisation du contexte GitHub. |
+| ShellCheck | Erreurs de shell dans les commandes Bash des workflows, les actions composites et les suites Bats. |
+| Bats | Comportement des contrôles de CI dans les suites unitaires et d’intégration. Les suites utilisent Bash, jq, yq v4 de Mike Farah et Node.js 20 ou ultérieur. |
+| act | Graphe des jobs pour un événement donné et exécution locale ciblée du lanceur Python. |
+
+```bash
+actionlint -shellcheck shellcheck .github/workflows/*.yml
+zizmor --config .github/config/zizmor.yml --offline --strict-collection --min-severity high .github
+python3 -B -m unittest discover -s .github/tests/integration -v
+```
+
+Pour exécuter Bats, installer le moteur d’expressions dans un dossier temporaire. Les tests lisent les conditions du YAML et les évaluent sur les événements avec la bibliothèque GitHub `@actions/expressions@0.3.62`. En CI, le job vérifie l’empreinte de l’archive avant de la charger. [Tests des événements](tests/integration/events.bats) · [Bibliothèque d’expressions GitHub Actions](https://github.com/actions/languageservices/tree/main/expressions)
+
+```bash
+(
+  set -e
+  outils=$(mktemp -d)
+  trap 'rm -rf -- "$outils"' EXIT
+  npm install --prefix "$outils" --ignore-scripts --no-audit --no-fund @actions/expressions@0.3.62
+  export P6_EXPRESSIONS_MODULE="$outils/node_modules/@actions/expressions/dist/index.js"
+  bats .github/tests/unit .github/tests/integration
+)
+```
+
+Pour vérifier le script de construction d’une image, exécuter ShellCheck depuis la racine. Le job **ShellCheck** examine également les étapes Bash des actions composites.
+
+```bash
+shellcheck .github/scripts/build/build-candidate.sh
+```
+
+Le contrôle local zizmor est hors ligne. La configuration hébergée et sa politique de sévérité figurent dans le workflow de validation. Les tests Node du moteur utilisent Node.js 26.15.0 et un historique Git temporaire. [Workflow de validation](workflows/ci-validation.yml) · [Exécuter les tests du moteur de release](../README.md#produire-les-releases-sémantiques)
+
+## Examiner le graphe et exécuter un job avec act
+
+Les trois fichiers JSON décrivent une PR interne vers `main`, un push sur `main` et la création du tag `olympic-v1.2.3`. La liste s’obtient sans démon Docker ni jeton. L’option `-W` cible le workflow du projet et `-e` fournit l’événement. [Événements de test](tests/events/) · [Utilisation d’act](https://nektosact.com/usage/)
+
+```bash
+act workflow_call --list -W .github/workflows/ci-validation.yml
+act pull_request --list -W .github/workflows/ci.yml -e .github/tests/events/pull-request.json
+act push --list -W .github/workflows/ci.yml -e .github/tests/events/push-main.json
+act push --list -W .github/workflows/ci.yml -e .github/tests/events/push-tag.json
+```
+
+`--list` affiche le graphe statique. Le job de release y apparaît aussi pour une PR et un tag. Les tests Bats vérifient la condition qui réserve la publication au push sur la branche par défaut.
+
+Pour exécuter réellement **Lanceur Python** sur un poste Linux, utiliser une copie de travail de confiance avec Python 3 disponible. La correspondance `-self-hosted` exécute les étapes sur le poste. Le lanceur utilise des projets et des outils temporaires pour ses tests. [Job testé](workflows/ci-validation.yml) · [Runners d’act](https://nektosact.com/usage/runners.html)
+
+```bash
+act workflow_call -W .github/workflows/ci-validation.yml -j launcher \
+  -P ubuntu-24.04=-self-hosted --no-cache-server --action-offline-mode --pull=false \
+  --env-file /dev/null --secret-file /dev/null --var-file /dev/null
+```
+
+La sortie attendue comprend `Ran 10 tests`, puis `OK` et `Job succeeded`. Ce job est exécutable sans démon Docker. Les jobs de construction et de recette des images nécessitent Docker. Le contexte GitHub, les permissions et la concurrence diffèrent des runners hébergés. L’émission du jeton OIDC, les attestations GHCR, l’import SARIF dans GitHub Code Scanning et l’application du contrôle obligatoire par la protection de branche se vérifient sur GitHub. [Limites documentées d’act](https://nektosact.com/not_supported.html)

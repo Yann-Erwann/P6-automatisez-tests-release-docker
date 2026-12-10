@@ -3,10 +3,10 @@
 | Décision | Statut |
 | --- | --- |
 | [ADR-0001 · Sécuriser les deux environnements Compose de recette](0001-securiser-les-environnements-compose.md) | Vérifiée le 9 décembre 2026 sur les deux environnements Compose, avec contrôle du réseau, des secrets, des droits SQL et de la restauration de données de recette. |
-| [ADR-0002 · Exécuter les tests avec GitHub Actions](0002-executer-les-tests-avec-github-actions.md) | Retenue pour le job de test de chaque application. |
-| [ADR-0003 · Qualifier les images avant publication](0003-qualifier-les-images-avant-publication.md) | GHCR retenu pour les candidates qualifiées de la branche par défaut. |
-| [ADR-0004 · Corriger le runtime de Workshop et qualifier PostgreSQL avec l’API](0004-corriger-le-runtime-workshop.md) | Spring Boot 4 et PostgreSQL 17 avec un binaire `gosu` recompilé. La qualification porte sur les deux digests. |
-| [ADR-0005 · Contrôler la publication des images](0005-controler-la-publication-des-images.md) | Contrôles de sources et de candidates, décision de publication et preuves par digest. |
+| [ADR-0002 · Exécuter les tests avec GitHub Actions](0002-executer-les-tests-avec-github-actions.md) | Cinq tests Angular et deux tests Spring Boot réussis sur la PR nº 3 et sur `main`. |
+| [ADR-0003 · Qualifier les images avant publication](0003-qualifier-les-images-avant-publication.md) | Les trois images du commit `e0c1c5f` ont été publiées sur GHCR et testées par digest après téléchargement. |
+| [ADR-0004 · Corriger le runtime de Workshop et qualifier PostgreSQL avec l’API](0004-corriger-le-runtime-workshop.md) | L’API Spring Boot 4 et PostgreSQL 17.12 avec `gosu` recompilé ont passé ensemble la recette HTTP après publication. |
+| [ADR-0005 · Contrôler la publication des images](0005-controler-la-publication-des-images.md) | Le contrôle obligatoire est actif sur `main`. Signatures, attestations de provenance et SBOM vérifiés pour les trois digests. |
 | [ADR-0006 · Versionner indépendamment les deux applications](0006-versionner-independamment-les-applications.md) | Deux releases sémantiques indépendantes sont configurées ; la première exécution sur GitHub reste à vérifier. |
 
 ## Cadre fixé par la mission
@@ -15,12 +15,8 @@ Chaque application doit démarrer avec son propre Compose. Nginx doit servir le 
 
 ## Plateforme CI et registre d’images
 
-GitHub Actions est retenu pour `CI-001`. À l’étape `CI-002`, vérifier les droits du job de build sur GHCR et l’accès de l’évaluateur aux images publiées. Pour `LIV-001`, consigner l’exécution de test de chaque application, son rapport JUnit et l’image identifiée par la branche et le SHA. [Décision du job de test](0002-executer-les-tests-avec-github-actions.md)
+Pour `CI-001` et `CI-002`, le **Bilan CI** de `main` présente les compteurs JUnit par application, les contrôles de sécurité et les liens vers les paquets GHCR. Le job de publication reçoit le droit d’écriture dans le registre après qualification. Pour `LIV-001`, l’accès aux rapports et aux images reste à vérifier avec les droits de l’évaluateur. [Bilan du commit e0c1c5f](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/48541470963/job/149137810149)
 
 ## Version et déclenchement des releases
 
 Au 10 décembre 2026, le dépôt GitHub compte zéro tag Git et zéro GitHub Release. Le workflow configure désormais deux historiques indépendants et une première version `1.0.0`, mais `REL-001` et `REL-002` restent à vérifier sur GitHub après fusion. Les manifestes fournis `0.1.3` et `0.2.4` restent intacts ; leurs copies versionnées sont jointes aux releases. [Décision](0006-versionner-independamment-les-applications.md) · [Tags Git](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/tags) · [Releases GitHub](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/releases)
-
-## Consigner un choix
-
-Reprendre le [modèle d’ADR](modele.md) au prochain numéro libre. Citer les identifiants d’exigence, les options examinées, le critère qui a emporté la décision et ses conséquences. Ajouter ici le lien et le statut de la fiche. Une fois le choix mis en œuvre, joindre la preuve à la fiche. Si un arbitrage évolue, relier la nouvelle décision à celle qu’elle remplace.
