@@ -4,6 +4,8 @@ metadata:
   name: workshop-organizer-db-deployment
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: workshop-organizer-db
@@ -12,9 +14,28 @@ spec:
       labels:
         app: workshop-organizer-db
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: workshop-organizer-db
       # TODO: add postgres image
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
+        - name: socket
+          mountPath: /run/postgresql
+        - name: data
+          mountPath: /var/lib/postgresql/data
         env:
         - name: POSTGRES_USER
           valueFrom:
@@ -26,3 +47,12 @@ spec:
           value: workshop-organizer-database
         ports:
         - containerPort: 5432
+      volumes:
+      - name: tmp
+        emptyDir: {}
+      - name: socket
+        emptyDir: {}
+      - name: data
+        persistentVolumeClaim:
+          # Select a prepared claim. PGDATA must be owned by UID 70 with mode 0700 or 0750.
+          claimName: replace-with-existing-postgres-claim

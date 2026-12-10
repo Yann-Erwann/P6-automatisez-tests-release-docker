@@ -12,9 +12,24 @@ spec:
       labels:
         app: workshop-organizer-app
     spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: workshop-organizer-app
         # TODO: add the image of the application from the gitlab registry
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        volumeMounts:
+        - name: tmp
+          mountPath: /tmp
         ports:
         - containerPort: 8080
         env:
@@ -30,3 +45,6 @@ spec:
       # TODO: define imagePullSecrets to use a docker-registry secret and authorize Kubenetes 
       # to pull images from private gitlab registry.
       # I found this article to help you : https://medium.com/@stasko.lukasz/how-to-pull-docker-images-from-gitlab-container-registry-in-kubernetes-cluster-aae52787074a
+      volumes:
+      - name: tmp
+        emptyDir: {}
