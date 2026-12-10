@@ -37,3 +37,16 @@ report() {
   [[ "$output" == *"Aucun rapport complet à transmettre"* ]]
   [ ! -e "$results/source-zizmor.sarif" ]
 }
+
+@test "seul le job CodeQL des analyses de sources reçoit la lecture des événements de sécurité" {
+  local workflows="$BATS_TEST_DIRNAME/../../workflows"
+  local grants='{"contents":"read","security-events":"read"}'
+  yq -o=json '.jobs.sources.permissions' "$workflows/ci.yml" |
+    jq -e --argjson grants "$grants" '. == $grants' > /dev/null
+  yq -o=json '.' "$workflows/reusable-security.yml" |
+    jq -e --argjson grants "$grants" '
+      .permissions == {"contents":"read"} and .jobs.codeql.permissions == $grants and
+      all(.jobs | to_entries[] | select(.key != "codeql"); .value.permissions["security-events"] == null) and
+      any(.jobs.codeql.steps[]; (.uses // "" | startswith("github/codeql-action/analyze@")) and
+          .with.upload == "never" and .with["upload-database"] == false)' > /dev/null
+}
