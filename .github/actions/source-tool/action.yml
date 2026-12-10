@@ -1,0 +1,44 @@
+name: Installer un analyseur vérifié
+description: Vérifie le SHA-256 du binaire ou de son archive avant son exécution.
+inputs:
+  tool:
+    description: Nom de l’analyseur
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TOOL: ${{ inputs.tool }}
+      run: |
+        set -euo pipefail
+        tools="$RUNNER_TEMP/source-tools"
+        mkdir "$tools"
+        case "$TOOL" in
+          osv-scanner)
+            asset=google/osv-scanner/releases/download/v2.7.1/osv-scanner_linux_amd64
+            digest=fb7dab19a8bd9bbe5c3189f09d4b7ee1820c9553a23bac202648a56efd2f6ee8
+            ;;
+          trivy)
+            asset=aquasecurity/trivy/releases/download/v0.77.0/trivy_0.77.0_Linux-64bit.tar.gz
+            digest=c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+            ;;
+          zizmor)
+            asset=zizmorcore/zizmor/releases/download/v1.33.1/zizmor-x86_64-unknown-linux-gnu.tar.gz
+            digest=3e6a301c7a820a2501915f5a9de8c0486da82bdec7965f068477538a98743d43
+            ;;
+          actionlint)
+            asset=rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz
+            digest=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+            ;;
+          *) exit 2 ;;
+        esac
+        mkdir -p "$RUNNER_TEMP/reports"
+        printf '%s  %s\n' "$digest" "$asset" > "$RUNNER_TEMP/reports/tool.txt"
+        curl --fail --silent --show-error --location --retry 3 "https://github.com/$asset" -o "$tools/download"
+        printf '%s  %s\n' "$digest" "$tools/download" | sha256sum --check
+        if [[ "$TOOL" == osv-scanner ]]; then
+          install -m 755 "$tools/download" "$tools/$TOOL"
+        else
+          tar -xzf "$tools/download" -C "$tools" "$TOOL"
+        fi
