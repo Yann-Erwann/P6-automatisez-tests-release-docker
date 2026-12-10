@@ -1,0 +1,19 @@
+name: Préparer Java pour Workshop
+description: Installe Temurin 21 et associe le cache Gradle au build et au wrapper du projet.
+inputs:
+  project-path:
+    description: Chemin du projet Gradle depuis la racine du dépôt
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Installer le JDK et restaurer le cache Gradle
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: '21'
+        cache: gradle
+        cache-dependency-path: |
+          ${{ inputs.project-path }}/build.gradle
+          ${{ inputs.project-path }}/settings.gradle
+          ${{ inputs.project-path }}/gradle/wrapper/gradle-wrapper.properties

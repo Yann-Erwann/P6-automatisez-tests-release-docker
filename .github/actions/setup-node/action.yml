@@ -1,0 +1,18 @@
+name: Préparer Node.js et npm
+description: Installe la version de Node.js du job et restaure le cache npm associé à son verrou.
+inputs:
+  node-version:
+    description: Version de Node.js utilisée par le job
+    required: true
+  cache-dependency-path:
+    description: Chemin du package-lock.json depuis la racine du dépôt
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Installer Node.js et restaurer le cache npm
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: npm
+        cache-dependency-path: ${{ inputs.cache-dependency-path }}
