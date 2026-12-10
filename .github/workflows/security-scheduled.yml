@@ -46,15 +46,17 @@ jobs:
           tag="b-$branch-$sha"
           printf '%s' "$GH_TOKEN" | docker login --username "$GITHUB_ACTOR" --password-stdin ghcr.io
           pull_image() {
-            local name=$1 output=$2 registry="ghcr.io/${GITHUB_REPOSITORY,,}" digest local_digest
+            local name=$1 output=$2 registry="ghcr.io/${GITHUB_REPOSITORY,,}" digest local_digest config
             digest=$(skopeo inspect --raw "docker://$registry/$name:$tag" | sha256sum)
             digest="sha256:${digest%% *}"
             skopeo copy --preserve-digests "docker://$registry/$name@$digest" "oci:$RUNNER_TEMP/$output"
             local_digest=$(skopeo inspect --raw "oci:$RUNNER_TEMP/$output" | sha256sum)
             test "$digest" = "sha256:${local_digest%% *}"
+            config=$(jq -er '.config.digest' "$RUNNER_TEMP/$output/blobs/sha256/${digest#sha256:}")
+            [[ "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
             printf '%s=%s\n' "$output" "$digest" >> "$GITHUB_OUTPUT"
-            jq -n --arg name "$name" --arg digest "$digest" --arg tag "$tag" --argjson run "$run" \
-              '{image:$name, digest:$digest, tag:$tag, commit:$run.head_sha, publication:$run.html_url}' \
+            jq -n --arg name "$name" --arg digest "$digest" --arg config "$config" --arg tag "$tag" --argjson run "$run" \
+              '{image:$name, digest:$digest, configDigest:$config, tag:$tag, commit:$run.head_sha, publication:$run.html_url}' \
               > "$RUNNER_TEMP/reports/$name.publication.json"
           }
           case "$APP" in
@@ -84,7 +86,7 @@ jobs:
         with:
           cosign-release: 'v3.1.6'
 
-      - name: Vérifier la signature Cosign et la provenance SLSA
+      - name: Vérifier la signature Cosign, la provenance SLSA et le SBOM CycloneDX
         if: ${{ !cancelled() && steps.cosign.outcome == 'success' }}
         env:
           GH_TOKEN: ${{ github.token }}
@@ -95,15 +97,22 @@ jobs:
           ref="refs/heads/$DEFAULT_BRANCH"
           failed=0
           for record in "$RUNNER_TEMP"/reports/*.publication.json; do
-            read -r name digest commit < <(jq -r '[.image,.digest,.commit] | @tsv' "$record")
+            read -r name digest config commit < <(jq -r '[.image,.digest,.configDigest,.commit] | @tsv' "$record")
             subject="ghcr.io/${GITHUB_REPOSITORY,,}/$name@$digest"
             cosign verify --certificate-identity "$GITHUB_SERVER_URL/$workflow@$ref" \
               --certificate-oidc-issuer https://token.actions.githubusercontent.com \
               --certificate-github-workflow-sha "$commit" "$subject" || failed=1
-            gh attestation verify "oci://$subject" --bundle-from-oci \
-              --repo "$GITHUB_REPOSITORY" --signer-workflow "$workflow" \
-              --signer-digest "$commit" --source-digest "$commit" --source-ref "$ref" \
+            policy=(--bundle-from-oci --repo "$GITHUB_REPOSITORY" --signer-workflow "$workflow"
+                    --signer-digest "$commit" --source-digest "$commit" --source-ref "$ref")
+            gh attestation verify "oci://$subject" "${policy[@]}" \
               --predicate-type https://slsa.dev/provenance/v1 || failed=1
+            gh attestation verify "oci://$subject" "${policy[@]}" --predicate-type https://cyclonedx.org/bom --format json \
+              | jq -e --arg config "$config" 'any(.[].verificationResult.statement.predicate;
+                  .bomFormat == "CycloneDX" and any(.metadata.component.properties[]?;
+                    .name == "aquasecurity:trivy:ImageID" and .value == $config))' > /dev/null || {
+                echo "::error::Attestation CycloneDX absente, invalide ou incompatible avec $subject"
+                failed=1
+              }
           done
           exit "$failed"
 
