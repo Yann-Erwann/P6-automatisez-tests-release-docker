@@ -14,7 +14,7 @@ node <<'JS'
 const fs = require('node:fs');
 const path = require('node:path');
 const dist = 'dist/olympic-games-starter';
-const { outputs } = JSON.parse(fs.readFileSync(path.join(dist, 'stats.json')));
+const { outputs } = JSON.parse(fs.readFileSync(path.join(dist, 'browser-stats.json')));
 const packageDirs = Object.keys(require('./package-lock.json').packages)
   .filter(dir => dir.startsWith('node_modules/'))
   .sort((a, b) => b.length - a.length);

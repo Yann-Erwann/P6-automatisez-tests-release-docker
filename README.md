@@ -87,11 +87,11 @@ Sur un volume neuf, la préparation des tables, du rôle et des droits s’exéc
 
 ## Prendre en main les starters
 
-Les deux dossiers fournis, `front/` et `back/`, restent intacts pendant le projet. Exécuter installations, tests, builds et démarrages dans des copies de travail hors du dépôt. Cette règle couvre aussi le JSON olympique et les fichiers générés par Angular ou Gradle.
+Toute modification des starters `front/` et `back/` requiert une autorisation explicite. Les conventions de contribution indiquent la révision de référence. Exécuter installations, tests, builds et démarrages dans des copies de travail hors du dépôt. Cette règle couvre aussi le JSON olympique et les fichiers générés par Angular ou Gradle.
 
 ### 1. Tester Angular dans une copie de travail
 
-Le verrou npm fixe Angular à **20.3.36** et la CLI à **20.3.7**. Le README Angular cite encore Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^20.19.0 || ^22.12.0 || >=24.0.0`. L’exemple utilise la version 20.20.2 disponible via `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
+Le verrou npm fixe Angular à **22.3.3** et la CLI à **22.3.1**. Le README du starter décrit Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^22.22.3 || ^24.15.0 || >=26.0.0`. L’exemple utilise Node 22.23.5 avec `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
 
 Depuis la racine du dépôt, créer une copie temporaire et y lancer les commandes Angular.
 
@@ -102,11 +102,11 @@ Depuis la racine du dépôt, créer une copie temporaire et y lancer les command
   cp -R front/. "$copie_front"
   cd "$copie_front"
   pwd
-  mise exec node@20.20.2 -- npm ci
-  mise exec node@20.20.2 -- npm test
-  mise exec node@20.20.2 -- npm run build
+  mise exec node@22.23.5 -- npm ci
+  mise exec node@22.23.5 -- npm test
+  mise exec node@22.23.5 -- npm run build
   find dist/olympic-games-starter -name index.html
-  mise exec node@20.20.2 -- npm start
+  mise exec node@22.23.5 -- npm start
 )
 ```
 
@@ -209,7 +209,7 @@ Le rapport du verrou npm couvre également les outils de développement. Pour id
 Depuis la racine, utiliser Python 3.9 ou ultérieur sous Linux ou macOS. Pour Olympic, installer Chrome ou Chromium et sélectionner Node avec npm. Si le navigateur est installé hors du `PATH`, définir `CHROME_BIN` avec le chemin de son exécutable. Pour Workshop, sélectionner un JDK 21. Le wrapper fourni télécharge Gradle et les tests de services utilisent des repositories simulés.
 
 ```bash
-mise exec node@20.20.2 -- python3 tools/testing/run-tests.py front
+mise exec node@22.23.5 -- python3 tools/testing/run-tests.py front
 mise exec java@temurin-21.0.13.1+2.0.LTS -- python3 tools/testing/run-tests.py back
 ```
 
