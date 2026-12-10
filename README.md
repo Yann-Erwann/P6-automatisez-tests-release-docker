@@ -114,7 +114,7 @@ Ouvrir `http://localhost:4200` et vérifier que la page affiche les cinq pays du
 
 ### 2. Tester Spring Boot, puis vérifier sa connexion à PostgreSQL
 
-Le projet utilise un JDK 21, Spring Boot 3.2.4 et le wrapper Gradle 8.7. Gradle génère les interfaces Java à partir d’OpenAPI avant la compilation. Depuis la racine du dépôt, dans un deuxième terminal, extraire les fichiers du starter Java versionnés au commit courant. Gradle télécharge ses dépendances et écrit ses caches dans l’espace temporaire. Les rapports JUnit et le WAR se trouvent dans la copie, sous `$copie_back/back/build/test-results/test/` et `$copie_back/back/build/libs/`. [Build Gradle](back/build.gradle) · [Wrapper](back/gradle/wrapper/gradle-wrapper.properties)
+Le projet utilise un JDK 21, Spring Boot 3.5.16 et le wrapper Gradle 8.7. Gradle génère les interfaces Java à partir d’OpenAPI avant la compilation. Depuis la racine du dépôt, dans un deuxième terminal, extraire les fichiers du starter Java versionnés au commit courant. Gradle télécharge ses dépendances et écrit ses caches dans l’espace temporaire. Les rapports JUnit et le WAR se trouvent dans la copie, sous `$copie_back/back/build/test-results/test/` et `$copie_back/back/build/libs/`. [Build Gradle](back/build.gradle) · [Wrapper](back/gradle/wrapper/gradle-wrapper.properties)
 
 ```bash
 copie_back=$(mktemp -d /tmp/p6-workshops.XXXXXXXX) && (
