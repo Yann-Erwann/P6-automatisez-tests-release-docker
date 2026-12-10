@@ -151,7 +151,7 @@ jobs:
           api() {
             docker exec "$proxy" curl --noproxy '*' -fsS --max-time 10 -H "X-ZAP-API-Key: $key" "http://127.0.0.1:8080/JSON/$1"
           }
-          for attempt in {1..60}; do
+          for _ in {1..60}; do
             if api core/view/version/ > "$reports/version.json" 2>/dev/null; then break; fi
             sleep 2
           done
@@ -175,7 +175,7 @@ jobs:
             jq -e --arg url "$url" 'any(.[]; .method == "GET" and .url == $url and .status == 200)' \
               "$reports/requests.json" > /dev/null
           done
-          for attempt in {1..60}; do
+          for _ in {1..60}; do
             queued=$(api pscan/view/recordsToScan/ | jq -er '.recordsToScan | tonumber')
             active=$(api pscan/view/currentTasks/ | jq -er '.currentTasks | arrays | length')
             if (( queued == 0 && active == 0 )); then break; fi

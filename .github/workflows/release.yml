@@ -121,7 +121,7 @@ jobs:
             skopeo inspect --raw "docker://$image:$tag" > "$RUNNER_TEMP/$name.remote"
             check_manifest "$expected" "$RUNNER_TEMP/$name.remote"
             skopeo copy "docker://$image@$expected" "docker-daemon:$name:p6-published"
-            printf 'Image publiée : `%s:%s`\n\nRéférence vérifiée : `%s@%s`\n\n' \
+            printf 'Image publiée : %s:%s\n\nRéférence vérifiée : %s@%s\n\n' \
               "$image" "$tag" "$image" "$expected" >> "$GITHUB_STEP_SUMMARY"
           done
 

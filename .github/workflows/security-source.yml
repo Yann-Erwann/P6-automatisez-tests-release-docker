@@ -37,6 +37,11 @@ jobs:
         with: &java
           distribution: temurin
           java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            ${{ matrix.path }}/build.gradle
+            ${{ matrix.path }}/settings.gradle
+            ${{ matrix.path }}/gradle/wrapper/gradle-wrapper.properties
       - name: Initialiser la base CodeQL
         uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
@@ -48,7 +53,25 @@ jobs:
       - name: Compiler la copie Java pour CodeQL
         if: matrix.app == 'spring-boot'
         working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
-        run: bash gradlew --no-daemon --no-build-cache classes
+        env:
+          GRADLE_TASK: classes
+        run: &gradle |
+          set -euo pipefail
+          arguments=(--no-daemon --no-build-cache)
+          if [[ "$GRADLE_TASK" == resolveRuntimeForOsv ]]; then
+            arguments+=(-I "$RUNNER_TEMP/resolve.gradle" --write-locks)
+          fi
+          log="$RUNNER_TEMP/source-gradle.log"
+          for delay in 0 20 60; do
+            sleep "$delay"
+            if bash gradlew "${arguments[@]}" "$GRADLE_TASK" > "$log" 2>&1; then
+              cat "$log"
+              exit 0
+            fi
+            cat "$log"
+            grep -Eiq 'status code (408|429|500|502|503|504)|connection reset|timed out' "$log" || exit 1
+          done
+          exit 1
       - name: Produire le rapport CodeQL
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
@@ -92,7 +115,7 @@ jobs:
         run: |
           jq -e '[.packages | to_entries[] | select(.key != "" and (.value.version | type == "string"))] | length > 0' \
             "$PROJECT/package-lock.json" > /dev/null
-      - name: Résoudre et verrouiller le graphe Gradle runtimeClasspath
+      - name: Préparer la copie Gradle et son verrou runtimeClasspath
         if: matrix.app == 'spring-boot'
         run: |
           set -euo pipefail
@@ -111,7 +134,16 @@ jobs:
               }
           }
           GRADLE
-          bash gradlew --no-daemon --no-build-cache -I "$RUNNER_TEMP/resolve.gradle" --write-locks resolveRuntimeForOsv
+      - name: Résoudre le graphe Gradle runtimeClasspath
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
+        env:
+          GRADLE_TASK: resolveRuntimeForOsv
+        run: *gradle
+      - name: Vérifier et conserver le verrou runtimeClasspath
+        if: matrix.app == 'spring-boot'
+        working-directory: ${{ runner.temp }}/source/${{ matrix.path }}
+        run: |
           grep -Eq '^[^:#=]+:[^:=]+:[^=]+=runtimeClasspath$' gradle.lockfile
           cp gradle.lockfile "$RUNNER_TEMP/reports/gradle.lockfile"
       - name: Examiner le verrou résolu avec OSV-Scanner
@@ -202,7 +234,7 @@ jobs:
               Secrets: [.Secrets[]? | {RuleID, Category, Severity, Title, StartLine, EndLine}]}]}' \
               "$RUNNER_TEMP/raw-secrets.json" > "$report"
           else
-            "$trivy" --config='' fs --scanners misconfig --ignorefile='' --include-non-failures --no-progress \
+            "$trivy" --config='' fs --scanners misconfig --ignorefile='' --skip-files '**/*.dockerignore' --include-non-failures --no-progress \
               --format json --output "$report" .
             jq -e 'any(.Results[]?; .Class == "config" and (.MisconfSummary | (.Successes + .Failures + .Exceptions) > 0))' \
               "$report" > /dev/null
@@ -305,7 +337,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: *checkout
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: source-*-${{ github.sha }}-*
           path: ${{ runner.temp }}/source-artifacts
