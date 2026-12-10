@@ -126,3 +126,85 @@ jobs:
     permissions:
       contents: read
       packages: write
+
+  ghcr-summary:
+    name: Résultats GHCR
+    needs: [test, images]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+    steps:
+      - name: Lire les contrôles de cette exécution
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" \
+            --jq '.jobs[] | {name, run_attempt, conclusion, html_url, steps: [.steps[]? | {name, conclusion}]}' \
+            > "$RUNNER_TEMP/ghcr-jobs.jsonl"
+
+      - name: Afficher le résultat par image
+        shell: python
+        env:
+          PROJECTS: ${{ vars.CI_TEST_PROJECTS }}
+          TEST_RESULT: ${{ needs.test.result }}
+          PUBLISH_EXPECTED: >-
+            ${{ github.event_name == 'push' && github.ref_type == 'branch'
+            && github.ref_name == github.event.repository.default_branch }}
+        run: |
+          import json
+          import os
+          from pathlib import Path
+          from urllib.parse import quote
+
+          packages = {"angular": ["olympic-games"], "spring-boot": ["workshop-organizer", "workshop-postgres"]}
+          projects = [p["app"] for p in json.loads(os.environ["PROJECTS"])] if os.environ["PROJECTS"] else packages
+          repository = os.environ["GITHUB_REPOSITORY"]
+          repo_url = f'{os.environ["GITHUB_SERVER_URL"]}/{repository}'
+          run_url = f'{repo_url}/actions/runs/{os.environ["GITHUB_RUN_ID"]}'
+
+          # Une relance partielle peut conserver des jobs réussis de la tentative précédente.
+          jobs = {}
+          for line in (Path(os.environ["RUNNER_TEMP"]) / "ghcr-jobs.jsonl").read_text().splitlines():
+              job = json.loads(line)
+              previous = jobs.get(job["name"])
+              if not previous or job["run_attempt"] > previous["run_attempt"]:
+                  jobs[job["name"]] = job
+
+          def result(app):
+              build = jobs.get(f"Image / {app} / Construire et vérifier", {})
+              publish = jobs.get(f"Image / {app} / Publier sur GHCR", {})
+              qualification = f'[Qualification]({build.get("html_url", run_url)})'
+              if os.environ["TEST_RESULT"] != "success":
+                  tests = jobs.get("Résultats des tests", {})
+                  return "Bloquée par les tests", f'[Résultats des tests]({tests.get("html_url", run_url)})', False
+              if build.get("conclusion") != "success":
+                  return "Qualification non validée", qualification, False
+              if os.environ["PUBLISH_EXPECTED"] != "true":
+                  return "Qualifiée · publication non prévue", qualification, False
+              if not publish or publish["run_attempt"] < build["run_attempt"]:
+                  return "Publication non confirmée", f"[Exécution]({run_url})", False
+              control = f'[Contrôle GHCR]({publish["html_url"]})'
+              steps = {step["name"]: step["conclusion"] for step in publish["steps"]}
+              if steps.get("Publier et vérifier le manifeste par son empreinte") != "success":
+                  return "Publication non confirmée", control, False
+              smoke = steps.get("Vérifier l’image récupérée depuis GHCR")
+              if smoke == "success":
+                  if publish["conclusion"] != "success":
+                      return "Publiée et vérifiée · job à examiner", control, True
+                  return "Publiée et vérifiée", control, True
+              if smoke == "failure":
+                  return "Publiée · contrôle fonctionnel en échec", control, True
+              return "Publiée · contrôle fonctionnel non confirmé", control, True
+
+          rows = ["| Image | Résultat | Lien de contrôle |", "| --- | --- | --- |"]
+          for app in projects:
+              status, control, published = result(app)
+              for name in packages[app]:
+                  image = f"`{name}`"
+                  if published:
+                      package = f'{repository.split("/")[1].lower()}/{name}'
+                      image = f"[{image}]({repo_url}/pkgs/container/{quote(package, safe='')})"
+                  rows.append(f"| {image} | {status} | {control} |")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              print(*rows, sep="\n", file=summary)
