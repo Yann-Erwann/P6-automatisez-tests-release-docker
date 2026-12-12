@@ -15,37 +15,52 @@ fournis et la documentation. Toute création, modification, suppression ou
 déplacement dans ces dossiers exige une autorisation explicite. La même
 protection couvre les transformations du jeu de données servi.
 
+Les autorisations du 12 décembre 2026 couvrent la révision des deux README
+des starters, l’alignement sur `1.0.1` et les prochaines synchronisations via
+les PR pour les quatre champs de version décrits ci-dessous.
+[Préparation du correctif de version](.github/README.md#synchroniser-les-versions-dans-la-pr)
+
 Placer les livrables d’industrialisation en dehors des deux dossiers. Exécuter
 npm, Gradle et la préparation des versions sur des copies isolées hors du dépôt
 ou dans l’image en construction. Monter les sources originales en lecture
 seule si un conteneur doit les lire.
 
-Depuis la racine, vérifier avant un commit que l’index correspond à la révision
-de référence des starters et que la copie de travail est propre sur ces chemins.
+Depuis la racine, vérifier avant chaque commit l’intégrité des starters dans
+l’index et la copie de travail. Utiliser Node.js 22 avec `mise`. Ce contrôle
+ne requiert aucune installation npm.
+
+```bash
+mise exec node@22.23.5 -- node .github/scripts/release/check-starters.mjs
+```
+
+Le [contrôle](.github/scripts/release/check-starters.mjs) reconnaît les deux
+README approuvés par leurs empreintes SHA-256. Dans les manifestes, seuls
+les changements de version stable `x.y.z` sont autorisés pour la livraison.
+Pour Olympic, la version de `front/package.json` doit correspondre aux champs
+`version` et `packages[""].version` de `front/package-lock.json`. Workshop
+conserve sa propre version dans `back/build.gradle`. Comparer les versions
+affichées aux versions attendues pour chaque application.
+
+Le contrôle compare les trois fichiers octet par octet après remplacement
+des seuls champs de version dans la référence. Il refuse toute autre différence
+indexée, y compris les changements de mode, ainsi que les modifications non
+indexées et les fichiers non suivis hors exclusions Git dans les starters.
+
 La référence du 12 décembre 2026 conserve les manifestes npm et le tsconfig
 d’Olympic pour Angular 22, le build et le wrapper Gradle ainsi que les deux
 adaptations de tests à Mockito pour Spring Boot 4. Elle inclut aussi le
 durcissement des trois Deployments Kubernetes fournis.
 
-Par rapport au 10 décembre, les neuf fichiers autorisés de Workshop couvrent
-la génération OpenAPI dans `build.gradle`, les deux contrôleurs, les deux
+Par rapport au 10 décembre, les neuf fichiers autorisés de Workshop dans
+cette référence couvrent la génération OpenAPI dans `build.gradle`, les deux contrôleurs, les deux
 services, les deux interfaces Spring Data et le nettoyage des imports de
 `JavaBasicAppApplicationTests` et `WorkshopServiceTest`. Les autres fichiers
-des starters sont inchangés. Les deux identifiants ci-dessous désignent la
-même révision dans les deux formats Git du projet. Les caches et les sources
-ignorées de `back/src/main/java-generated/` échappent à ce contrôle, d’où les
-builds en copie.
-
-```bash
-case "$(git rev-parse --show-object-format)" in
-  sha1)   reference=f1e87304f0544099043eee6318c69cc40c7ad1aa ;;
-  sha256) reference=05875b22f88c018c4b9b89c2441611d2895793dd9f30bdb82fa321e6569967e7 ;;
-esac
-git diff --cached --exit-code "$reference" -- front/ back/ &&
-git diff --exit-code -- front/ back/ &&
-ajouts=$(git ls-files --others --exclude-standard -- front/ back/) &&
-test -z "$ajouts"
-```
+des starters sont inchangés. Le script utilise la même révision dans les
+deux formats Git du projet, `f1e87304f0544099043eee6318c69cc40c7ad1aa`
+(SHA-1) et `05875b22f88c018c4b9b89c2441611d2895793dd9f30bdb82fa321e6569967e7`
+(SHA-256). Les caches et les sources ignorées de
+`back/src/main/java-generated/` échappent à ce contrôle, d’où les builds
+en copie.
 
 Conserver les données, volumes et fichiers d’environnement existants. Le lanceur
 `run-tests.py` est commun aux deux applications. Placer les scripts exécutés

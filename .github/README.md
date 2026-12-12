@@ -48,7 +48,7 @@ mise exec node@26.15.0 -- node .github/scripts/release/sync-versions.mjs > "$cor
   printf 'Correctif disponible dans %s\n' "$correctif"
 ```
 
-Inclure le correctif dans la PR. Pour un commit limité à cet alignement, utiliser par exemple `chore(release): synchronize application versions`. La CI vérifie ensuite le nouveau SHA. Si la branche cible a avancé, actualiser la PR et recalculer les versions.
+Inclure le correctif dans la PR. Pour un commit limité à cet alignement, utiliser par exemple `chore(release): synchronize application versions`. Avant le commit, le [contrôle d’intégrité](scripts/release/check-starters.mjs) compare l’index aux starters de référence selon les [conventions](../CONTRIBUTING.md#périmètre-et-exigences). La CI vérifie ensuite le nouveau SHA. Si la branche cible a avancé, actualiser la PR et recalculer les versions.
 
 Le message de fusion peut changer le résultat de l’analyse. Conserver le niveau de changement des commits applicatifs et éviter d’introduire un `fix` ou un `feat` dans une fusion purement technique. Le [plugin](scripts/release/release-plugin.mjs) contrôle le SHA et les versions avant la création du tag. En cas d’écart sur la branche principale, intégrer le correctif par une nouvelle PR. Les tags publiés restent intacts.
 
