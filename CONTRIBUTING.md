@@ -22,19 +22,24 @@ seule si un conteneur doit les lire.
 
 Depuis la racine, vérifier avant un commit que l’index correspond à la révision
 de référence des starters et que la copie de travail est propre sur ces chemins.
-La référence du 10 décembre 2026 inclut les manifestes npm et le tsconfig
+La référence du 12 décembre 2026 conserve les manifestes npm et le tsconfig
 d’Olympic pour Angular 22, le build et le wrapper Gradle ainsi que les deux
 adaptations de tests à Mockito pour Spring Boot 4. Elle inclut aussi le
-durcissement des trois Deployments Kubernetes fournis. Chaque modification
-a reçu une autorisation explicite. Les autres fichiers des starters ont été
-comparés à la référence précédente. La référence désigne le même commit dans
-les deux formats Git du projet. Les caches ignorés échappent à ce contrôle,
-d’où les builds en copie.
+durcissement des trois Deployments Kubernetes fournis.
+
+Par rapport au 10 décembre, les neuf fichiers autorisés de Workshop couvrent
+la génération OpenAPI dans `build.gradle`, les deux contrôleurs, les deux
+services, les deux interfaces Spring Data et le nettoyage des imports de
+`JavaBasicAppApplicationTests` et `WorkshopServiceTest`. Les autres fichiers
+des starters sont inchangés. Les deux identifiants ci-dessous désignent la
+même révision dans les deux formats Git du projet. Les caches et les sources
+ignorées de `back/src/main/java-generated/` échappent à ce contrôle, d’où les
+builds en copie.
 
 ```bash
 case "$(git rev-parse --show-object-format)" in
-  sha1)   reference=3145bf77616ca163270cb0b30a773e1e25c467e0 ;;
-  sha256) reference=d1f61d2cd0a709532f9ca7928f7795db42bd08994694ed8a220f113128cede14 ;;
+  sha1)   reference=f1e87304f0544099043eee6318c69cc40c7ad1aa ;;
+  sha256) reference=05875b22f88c018c4b9b89c2441611d2895793dd9f30bdb82fa321e6569967e7 ;;
 esac
 git diff --cached --exit-code "$reference" -- front/ back/ &&
 git diff --exit-code -- front/ back/ &&
