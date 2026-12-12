@@ -269,15 +269,15 @@ jobs:
               try:
                   return {
                       row["image"]: row for row in json.loads(report.read_text())["images"]
-                      if all(type(row[key]) is int and row[key] >= 0 for key in ("high", "critical"))
+                      if all(type(row[key]) is int and row[key] >= 0 for key in ("high", "critical", "kev"))
                   }
               except (ValueError, KeyError, TypeError, OSError):
                   print(f"::warning::Rapport Trivy incomplet pour {app}.")
                   return {}
 
           rows = ["", "### Images GHCR", "",
-                  "| Image | Résultat de cette exécution | Élevées | Critiques | Registre GHCR | Contrôle CI |",
-                  "| --- | --- | ---: | ---: | --- | --- |"]
+                  "| Image | Résultat de cette exécution | Élevées | Critiques | CVE du KEV | Registre GHCR | Contrôle CI |",
+                  "| --- | --- | ---: | ---: | ---: | --- | --- |"]
           for app in projects:
               status, control, published = image_delivery(app)
               counts = vulnerability_counts(app)
@@ -288,7 +288,7 @@ jobs:
                       delivery = ("Publiée, testée et attestée" if name in attested
                                   else "Publiée · HTTP réussi · attestation non confirmée")
                   rows.append(f"| `{name}` | {delivery} | {report.get('high', '—')} | {report.get('critical', '—')} | "
-                              f"{registry_link(name, published)} | {control} |")
+                              f"{report.get('kev', '—')} | {registry_link(name, published)} | {control} |")
           table = "\n".join(rows)
           print(table)
           with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:

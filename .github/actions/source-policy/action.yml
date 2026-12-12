@@ -55,3 +55,13 @@ runs:
         (directory / 'policy.json').write_text(json.dumps(outcome) + '\n')
         print(json.dumps(outcome))
         raise SystemExit(int(blocked > 0))
+
+    - name: Refuser les dépendances signalées dans le catalogue KEV de la CISA
+      id: kev
+      if: inputs.policy == 'osv-score'
+      shell: bash
+      run: |
+        set -euo pipefail
+        reports="$RUNNER_TEMP/reports"
+        python3 .github/scripts/security/kev.py "$reports/osv.sarif" > "$reports/kev.json"
+        jq -e '.reports["osv.sarif"].matches == []' "$reports/kev.json"
