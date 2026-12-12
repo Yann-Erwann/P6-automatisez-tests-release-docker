@@ -17,7 +17,7 @@ plugins {
 }
 
 group = 'fr.oc.devops'
-version = '0.2.4'
+version = '1.0.1'
 
 ext['postgresql.version'] = '42.7.15'
 

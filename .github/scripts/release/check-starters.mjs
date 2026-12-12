@@ -1,0 +1,60 @@
+import {execFileSync} from 'node:child_process';
+import {createHash} from 'node:crypto';
+import {gitBlob, manifestPaths, withVersion} from './source-manifests.mjs';
+
+const git = (...args) => execFileSync('git', args, {maxBuffer: 16 * 1024 * 1024});
+const roots = ['front/', 'back/', 'frontend/'];
+const references = {
+  sha1: 'f1e87304f0544099043eee6318c69cc40c7ad1aa',
+  sha256: '05875b22f88c018c4b9b89c2441611d2895793dd9f30bdb82fa321e6569967e7'
+};
+// Only the approved documentation revisions may differ from the protected Git reference.
+const readmes = {
+  'front/README.md': '2cc701d0b8f6060c42d4f7a17a7e70f3a37bd22d3e7e9250f0ab59d1722f09c4',
+  'back/README.md': '3c9306e38c9ade1fcf0df4b2ae42e7d0ae2c8feecb717b3f35e793098b128a82'
+};
+
+function checkStarters() {
+  if (git('rev-parse', '--show-prefix').toString().trim()) {
+    throw new Error('Lancer ce contrôle à la racine du dépôt.');
+  }
+  const reference = references[git('rev-parse', '--show-object-format').toString().trim()];
+  if (!reference) throw new Error('Format Git non pris en charge.');
+
+  // With renames disabled each raw record contains a mode pair and one path.
+  const files = Object.values(manifestPaths).flat();
+  const staged = file => git('cat-file', 'blob', `:${file}`);
+  const changes = git('diff', '--cached', '--raw', '--no-renames', '-z', reference, '--', ...roots)
+    .toString().split('\0');
+  for (let i = 0; i < changes.length - 1; i += 2) {
+    const [before, after] = changes[i].slice(1).split(' ');
+    const file = changes[i + 1];
+    if (before === after && files.includes(file)) continue;
+    if (before === after && Object.hasOwn(readmes, file)
+        && createHash('sha256').update(staged(file)).digest('hex') === readmes[file]) continue;
+    throw new Error(`Modification interdite dans l’index pour ${file}.`);
+  }
+
+  const versions = {
+    angular: JSON.parse(staged(manifestPaths.angular[0]).toString()).version,
+    'spring-boot': /^version = '([^']+)'$/m.exec(staged(manifestPaths['spring-boot'][0]).toString())?.[1]
+  };
+  for (const [app, paths] of Object.entries(manifestPaths)) {
+    for (const file of paths) {
+      const expected = withVersion(file, gitBlob(reference, file).toString(), versions[app]);
+      if (!staged(file).equals(Buffer.from(expected))) throw new Error(`Écart hors version dans ${file}.`);
+    }
+  }
+  if (git('diff', '--name-only', '--', ...roots).length ||
+      git('ls-files', '--others', '--exclude-standard', '--', ...roots).length) {
+    throw new Error('Modifications non indexées ou fichiers non suivis dans les starters.');
+  }
+  console.log(`Intégrité vérifiée pour Olympic ${versions.angular} et Workshop ${versions['spring-boot']}.`);
+}
+
+try {
+  checkStarters();
+} catch (error) {
+  console.error(error.message);
+  process.exitCode = 1;
+}

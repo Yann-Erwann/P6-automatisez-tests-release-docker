@@ -13,6 +13,7 @@ import path from 'node:path';
 import {analyzeCommits as conventionalAnalyze} from '@semantic-release/commit-analyzer';
 import {generateNotes as conventionalNotes} from '@semantic-release/release-notes-generator';
 import semver from 'semver';
+import {checkSourceVersion, gitBlob, manifestKeys, manifestPaths} from './source-manifests.mjs';
 
 const APPLICATIONS = {
   angular: {
@@ -136,70 +137,21 @@ function releaseOutputDirectory(environment, {requireEmpty = false} = {}) {
   return output;
 }
 
-export function versionAngularManifests(repository, output, version) {
-  const directory = path.join(output, 'manifest');
-  mkdirSync(directory);
-  const sourcePackage = path.join(repository, 'front/package.json');
-  const sourceLock = path.join(repository, 'front/package-lock.json');
-  const packageContent = readFileSync(sourcePackage);
-  const lockContent = readFileSync(sourceLock);
-  const before = {
-    package: sha256(packageContent),
-    lock: sha256(lockContent)
-  };
-  const transformed = versionAngularDocuments(packageContent, lockContent, version);
-  writeFileSync(path.join(directory, 'package.json'), transformed.packageContent);
-  writeFileSync(path.join(directory, 'package-lock.json'), transformed.lockContent);
-  if (sha256(readFileSync(sourcePackage)) !== before.package || sha256(readFileSync(sourceLock)) !== before.lock) {
-    throw new Error('An Angular starter manifest changed while preparing the release.');
+function qualifiedManifests(application, context) {
+  const {gitHead, version} = context.nextRelease;
+  const repository = repositoryRoot(context.cwd);
+  if (gitHead !== (context.env ?? process.env).GITHUB_SHA || git(['rev-parse', 'HEAD'], repository) !== gitHead) {
+    throw new Error('The release commit does not match the qualified GITHUB_SHA.');
   }
-  return {sourceVersion: transformed.sourceVersion, sourceDigests: before};
+  return manifestPaths[application.id].map((file) => {
+    const content = gitBlob(gitHead, file, repository);
+    checkSourceVersion(file, content, version);
+    return {file, content};
+  });
 }
 
-export function versionAngularDocuments(packageContent, lockContent, version) {
-  const packageJson = JSON.parse(packageContent.toString('utf8'));
-  const lock = JSON.parse(lockContent.toString('utf8'));
-  if (typeof packageJson.version !== 'string' || typeof lock.version !== 'string'
-      || typeof lock.packages?.['']?.version !== 'string') {
-    throw new Error('The Angular manifests do not expose the three expected version fields.');
-  }
-  const sourceVersion = packageJson.version;
-  packageJson.version = version;
-  lock.version = version;
-  lock.packages[''].version = version;
-  return {
-    sourceVersion,
-    packageContent: `${JSON.stringify(packageJson, null, 2)}\n`,
-    lockContent: `${JSON.stringify(lock, null, 2)}\n`
-  };
-}
-
-export function versionWorkshopManifest(repository, output, version) {
-  const directory = path.join(output, 'manifest');
-  mkdirSync(directory);
-  const source = path.join(repository, 'back/build.gradle');
-  const original = readFileSync(source, 'utf8');
-  const transformed = versionWorkshopDocument(original, version);
-  const destination = path.join(directory, 'build.gradle');
-  writeFileSync(destination, transformed.content);
-  const sourceDigest = sha256(original);
-  if (sha256(readFileSync(source)) !== sourceDigest) {
-    throw new Error('The Workshop starter manifest changed while preparing the release.');
-  }
-  return {sourceVersion: transformed.sourceVersion, sourceDigests: {gradle: sourceDigest}};
-}
-
-export function versionWorkshopDocument(original, version) {
-  const expression = /^version\s*=\s*(['"])([^'"]+)\1\s*$/gm;
-  const matches = [...original.matchAll(expression)];
-  if (matches.length !== 1) {
-    throw new Error(`Expected one top-level Gradle version, found ${matches.length}.`);
-  }
-  const updated = original.replace(expression, `version = '${version}'`);
-  if (![...updated.matchAll(expression)].some((match) => match[2] === version)) {
-    throw new Error('The versioned Gradle manifest cannot be verified.');
-  }
-  return {sourceVersion: matches[0][2], content: updated};
+export function verifyRelease(pluginConfig, context) {
+  qualifiedManifests(applicationFor(pluginConfig.app), context);
 }
 
 function defaultCommand(command, arguments_, options = {}) {
@@ -328,12 +280,16 @@ export async function prepare(pluginConfig, context) {
   const application = applicationFor(pluginConfig.app);
   const environment = context.env ?? process.env;
   validateReleaseEnvironment(application, environment, context.nextRelease);
-  const repository = repositoryRoot(context.cwd);
+  const manifests = qualifiedManifests(application, context);
   const output = releaseOutputDirectory(environment, {requireEmpty: true});
   const version = context.nextRelease.version;
-  const manifest = application.id === 'angular'
-    ? versionAngularManifests(repository, output, version)
-    : versionWorkshopManifest(repository, output, version);
+  const directory = path.join(output, 'manifest');
+  mkdirSync(directory);
+  const sourceDigests = {};
+  for (const {file, content} of manifests) {
+    writeFileSync(path.join(directory, path.basename(file)), content);
+    sourceDigests[manifestKeys[file]] = sha256(content);
+  }
   const sboms = copySboms(application, path.resolve(environment.RELEASE_REPORTS), output, environment);
   const metadata = {
     application: application.title,
@@ -342,8 +298,8 @@ export async function prepare(pluginConfig, context) {
     gitTag: context.nextRelease.gitTag,
     commit: environment.GITHUB_SHA,
     sourceManifest: application.manifest,
-    sourceVersion: manifest.sourceVersion,
-    sourceDigests: manifest.sourceDigests,
+    sourceVersion: version,
+    sourceDigests,
     promotion: 'pending',
     images: releaseImageCoordinates(application, environment, version),
     sboms

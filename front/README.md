@@ -1,88 +1,66 @@
 # Olympic Participation Tracker
 
-## Context
+Olympic affiche les participations et les médailles de cinq pays à partir du [JSON olympique fourni](src/assets/mock/olympic.json). Le site fonctionne indépendamment de l’API Workshop.
 
-The **Olympic Participation Tracker** is an application designed to record and analyze countries' participation in the Olympic Games. It provides statistics on medals obtained by each country, helping users gain insights into historical performance. Although the application is currently in its early development stages, we aim to create a robust and user-friendly tool for Olympic enthusiasts.
+## Environnement
 
-## Technical Context
+| Outil | Version utilisée | Référence |
+| --- | --- | --- |
+| Angular et Angular CLI | 22.3.3 et 22.3.1 | [Verrou npm](package-lock.json) |
+| Node.js et npm | 22.23.5 et 10.9.9 | Environnement local sélectionné avec `mise` |
+| Tests | Karma 6.4.4 et Chrome ou Chromium en mode headless | [Configuration Karma](karma.conf.js) |
+| Serveur de l’image | Nginx 1.30 sur Alpine | [Dockerfile Olympic](../docker/olympic/Dockerfile) |
 
-The application is built using **Angular 14.1** and relies on **npm** for package management. Angular offers a powerful framework for creating dynamic web applications, and npm simplifies the process of managing dependencies and scripts.
+La CLI verrouillée accepte Node.js `^22.22.3 || ^24.15.0 || >=26.0.0`. Les [scripts npm](package.json) utilisent la CLI du projet. Aucune installation globale de `ng` n’est nécessaire.
 
-Summary:
+## Préparer une copie locale
 
-- **NodeJS**: Tested with version 20.11.0
-- **NPM**: Tested with version 10.2.4
-- **NGINX**: Tested with version 1.27
-
-## Getting Started
-
-### Install dependencies
-
-Run `npm i` in local development to install NodeJS dependencies. If you are installing the app on a CI environment prefer to use `npm ci`. you can also change npm cache directory to your working directory as following
+Depuis la **racine du dépôt**, dans Bash, copier les fichiers suivis par Git avec leur contenu actuel. Les installations et les fichiers générés restent dans la copie. Conserver ce terminal pour la suite.
 
 ```bash
-npm ci --cache .npm --prefer-offline
+copie_front=$(mktemp -d /tmp/p6-olympic.XXXXXXXX) &&
+  (set -o pipefail; git ls-files -z -- front/ | tar -cf - --null -T - | tar -xf - -C "$copie_front") &&
+  cd "$copie_front/front" &&
+  pwd
 ```
 
-## Development server
-
-Run `ng serve` for a dev server. Navigate to `http://localhost:4200/`. The application will automatically reload if you change any of the source files.
-
-### Build
-
-Run `npm run build` to build the project. The build artifacts will be stored in the `dist/` directory.
-
-### Test
-
-To run tests and ensure the application's functionality, use the following command:
+Vérifier que le chemin affiché commence par `/tmp/p6-olympic.`, puis installer les dépendances du verrou, y compris les outils de développement.
 
 ```bash
-npm test
+mise exec node@22.23.5 -- npm ci --include=dev --no-audit --no-fund
 ```
 
-Our test suite covers critical components, ensuring stability and reliability.
+## Tester et compiler
 
-### Packaging
+Sous Linux, Karma recherche `google-chrome` ou `google-chrome-stable`. Pour Chromium, définir `export CHROME_BIN="$(command -v chromium)"` avant les tests. Pour un navigateur installé hors du `PATH`, donner à `CHROME_BIN` le chemin absolu de son exécutable.
 
-To package the application for distribution, run:
+Karma utilise le port 9876 et le navigateur le port de débogage 9222. La suite compte cinq tests. Retrouver leur rapport JUnit XML sous `reports/` dans la copie.
 
 ```bash
-npm pack
+mise exec node@22.23.5 -- npm test
+mise exec node@22.23.5 -- npm run build
+test -f dist/olympic-games-starter/browser/index.html
+cmp src/assets/mock/olympic.json dist/olympic-games-starter/browser/assets/mock/olympic.json
 ```
 
-This will create a distributable package containing the compiled code and necessary assets.
+Le [build Angular](angular.json) produit les fichiers du navigateur dans `dist/olympic-games-starter/browser/`. Le Dockerfile copie **le contenu de ce dossier** dans `/app/`, la racine du [serveur Nginx](nginx/nginx.conf).
 
-### Deploy on nginx
+## Lancer le serveur de développement
 
-To deploy application on nginx web server with docker you can use nginx config located in the `nginx` folder. This one configure the root application folder in the `/app` folder.
+```bash
+mise exec node@22.23.5 -- npm start -- --host 127.0.0.1 --port 4200
+```
 
-After building the app copy the `dist/olympic-games-starter` folder to the root application folder in the docker image.
+Ouvrir [le site local](http://127.0.0.1:4200/). Si 4200 est occupé, choisir un port libre dans la commande et dans l’URL. Vérifier les cinq pays et, pour l’Italie à Londres en 2012, **372 participants et 28 médailles**. Le navigateur doit recevoir `/assets/mock/olympic.json` avec le statut 200. Arrêter le serveur avec Ctrl+C.
 
-### Publishing to GitLab Registry
+## Préparer une archive npm
 
-To publish the application to a GitLab registry, follow these steps:
+Dans la même copie, cette commande facultative relance le build via `prepack`, puis crée un fichier `.tgz` qui contient notamment le dossier `dist/`. Elle ne publie rien.
 
-1. **Change Application Scope**:
-   - Change the application scope for your new gitlab group. For example, if your repository url is `https://gitlab.com/your-gitlab-group-slug/olympic-games-starter` change the application name to `@your-gitlab-group-slug/olympic-games-starter`
-   ```json
-   {
-      "name": "@your-gitlab-group-slug/olympic-games-starter",
-      ...
-   }
-   ```
-2. To publish, you need to create a file named `.npmrc` with the following content :
+```bash
+mise exec node@22.23.5 -- npm pack
+```
 
-   ```ini
-   @your-gitlab-group-slug:registry=https://gitlab.com/api/v4/projects/${GITLAB_PROJECT_ID}/packages/npm/
-   //gitlab.com/api/v4/projects/${GITLAB_PROJECT_ID}/packages/npm/:_authToken="${GITLAB_TOKEN}"
-   ```
+## Docker et livraison
 
-3. **Set Environment Variables**:
-   - Ensure that the following environment variables are specified:
-     - `GITLAB_PROJECT_ID`: The ID of your GitLab project.
-     - `GITLAB_TOKEN`: Your GitLab deploy token.
-4. **Execute the Publish Command**:
-   ```bash
-   npm publish
-   ```
-   This will publish the package to your GitLab registry.
+Pour lancer le site seul sur [le port 80](http://localhost/), suivre la [procédure Compose Olympic](../README.md#olympic) depuis la racine du dépôt. Le [lanceur commun](../README.md#exécuter-les-tests-en-local-avec-le-lanceur-commun) dépose ses XML dans `.artifacts/test-results/angular/`. GitHub Actions publie l’image `olympic-games` sur GHCR et les [releases Olympic](../README.md#produire-les-releases-sémantiques) sous les tags `olympic-v<version>`.

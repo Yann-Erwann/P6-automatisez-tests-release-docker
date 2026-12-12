@@ -18,8 +18,7 @@ import {
   commitsForApplication,
   prepare,
   publish,
-  versionAngularManifests,
-  versionWorkshopManifest
+  verifyRelease
 } from '../../scripts/release/release-plugin.mjs';
 import {
   applicationVersions,
@@ -27,6 +26,8 @@ import {
   recordPublishedRelease,
   verifyExistingRelease
 } from '../../scripts/release/release-evidence.mjs';
+import {checkSourceVersion, withVersion} from '../../scripts/release/source-manifests.mjs';
+import {versionPatch} from '../../scripts/release/sync-versions.mjs';
 
 const requireRelease = createRequire(new URL('../../scripts/release/package.json', import.meta.url));
 const semver = requireRelease('semver');
@@ -82,50 +83,74 @@ test('semantic analysis reads the Git history and keeps only the selected applic
   }), 'minor');
 });
 
-test('Angular release assets synchronize both lockfile version fields without changing the sources', (t) => {
-  const repository = temporaryDirectory(t);
-  const output = path.join(repository, 'output');
-  mkdirSync(path.join(repository, 'front'), {recursive: true});
-  mkdirSync(output);
-  const packageFile = path.join(repository, 'front/package.json');
-  const lockFile = path.join(repository, 'front/package-lock.json');
-  writeFileSync(packageFile, '{"name":"olympic","version":"0.1.3"}\n');
-  writeFileSync(lockFile, '{"name":"olympic","version":"0.1.3","packages":{"":{"version":"0.1.3"}}}\n');
-  const originals = [readFileSync(packageFile, 'utf8'), readFileSync(lockFile, 'utf8')];
-
-  const result = versionAngularManifests(repository, output, '1.2.3');
-  const versionedPackage = JSON.parse(readFileSync(path.join(output, 'manifest/package.json')));
-  const versionedLock = JSON.parse(readFileSync(path.join(output, 'manifest/package-lock.json')));
-  assert.equal(result.sourceVersion, '0.1.3');
-  assert.equal(versionedPackage.version, '1.2.3');
-  assert.equal(versionedLock.version, '1.2.3');
-  assert.equal(versionedLock.packages[''].version, '1.2.3');
-  assert.deepEqual([readFileSync(packageFile, 'utf8'), readFileSync(lockFile, 'utf8')], originals);
+test('source updates preserve formatting and dependency versions', () => {
+  const pkg = '{"name": "olympic", "version": "0.1.3"}';
+  const lock = '{"version":"0.1.3","packages":{"":{"version":"0.1.3"},"node_modules/dep":{"version":"0.1.3"}}}\n';
+  const gradle = "plugins { id 'java' }\nversion = '0.2.4'\n\nrepositories {}\n";
+  assert.equal(withVersion('front/package.json', pkg, '1.2.3'), pkg.replace('0.1.3', '1.2.3'));
+  assert.equal(withVersion('front/package-lock.json', lock, '1.2.3'),
+    lock.replace('0.1.3', '1.2.3').replace('0.1.3', '1.2.3'));
+  assert.equal(withVersion('back/build.gradle', gradle, '2.0.0'), gradle.replace('0.2.4', '2.0.0'));
+  assert.throws(() => withVersion('back/build.gradle', gradle + gradle, '2.0.0'), /Expected one/);
+  assert.throws(() => checkSourceVersion('front/package-lock.json', lock.replace('0.1.3', '1.2.3'), '1.2.3'),
+    /must declare/);
+  assert.throws(() => withVersion('front/package-lock.json', '{"version":"0.1.3"}', '1.2.3'), /Missing/);
 });
 
-test('Workshop release asset replaces exactly one top-level Gradle version', (t) => {
-  const repository = temporaryDirectory(t);
-  const output = path.join(repository, 'output');
-  mkdirSync(path.join(repository, 'back'), {recursive: true});
-  mkdirSync(output);
-  const manifest = path.join(repository, 'back/build.gradle');
-  const original = "plugins { id 'java' }\nversion = '0.2.4'\n";
-  writeFileSync(manifest, original);
+for (const format of ['sha1', 'sha256']) {
+  test(`PR patch synchronizes independent versions before tagging (${format})`, {
+    skip: process.env.P6_GIT_INTEGRATION !== 'true'
+  }, async (t) => {
+    const repo = temporaryDirectory(t);
+    git(repo, 'init', '-q', '--object-format=' + format);
+    git(repo, 'config', 'user.name', 'Release Test');
+    git(repo, 'config', 'user.email', 'release@example.test');
+    const pkg = '{"version":"1.0.1"}';
+    const lock = '{"version":"1.0.1","packages":{"":{"version":"1.0.1"}}}\n';
+    commitFile(repo, 'front/package.json', pkg, 'chore(front): add package');
+    commitFile(repo, 'front/package-lock.json', lock, 'chore(front): add lock');
+    commitFile(repo, 'back/build.gradle', "version = '1.0.1'\n\n", 'chore(back): add Gradle build');
+    await assert.rejects(versionPatch(repo), /Missing olympic release history/);
+    git(repo, 'tag', 'olympic-v1.0.1');
+    git(repo, 'tag', 'workshop-v1.0.1');
+    commitFile(repo, 'back/Service.java', 'one', 'fix(back): ignore this [skip release]');
+    commitFile(repo, 'docs/README.md', 'text', 'feat(docs): explain workflow');
+    assert.equal(await versionPatch(repo), '');
 
-  const result = versionWorkshopManifest(repository, output, '2.0.0');
-  assert.equal(result.sourceVersion, '0.2.4');
-  assert.match(readFileSync(path.join(output, 'manifest/build.gradle'), 'utf8'), /^version = '2[.]0[.]0'$/m);
-  assert.equal(readFileSync(manifest, 'utf8'), original);
-});
-
-test('Workshop release asset refuses ambiguous Gradle versions', (t) => {
-  const repository = temporaryDirectory(t);
-  const output = path.join(repository, 'output');
-  mkdirSync(path.join(repository, 'back'), {recursive: true});
-  mkdirSync(output);
-  writeFileSync(path.join(repository, 'back/build.gradle'), "version = '0.2.4'\nversion = '0.2.5'\n");
-  assert.throws(() => versionWorkshopManifest(repository, output, '2.0.0'), /Expected one/);
-});
+    const {hash} = commitFile(repo, 'front/app.ts', 'one', 'feat(front): add a view');
+    const version = '1.1.0';
+    const context = {cwd: repo, env: {GITHUB_SHA: hash}, nextRelease: {version, gitHead: hash}};
+    const patch = await versionPatch(repo);
+    assert.match(patch, /a\/front\/package-lock.json/);
+    assert.doesNotMatch(patch, /build.gradle/);
+    assert.equal(git(repo, 'status', '--porcelain'), '');
+    execFileSync('git', ['apply', '-'], {cwd: repo, input: patch});
+    // A changed working tree must never stand in for the actual Git source.
+    assert.throws(() => verifyRelease({app: 'angular'}, context), /must declare 1.1.0/);
+    assert.equal(readFileSync(path.join(repo, 'front/package.json'), 'utf8'), pkg.replace('1.0.1', version));
+    assert.equal(readFileSync(path.join(repo, 'front/package-lock.json'), 'utf8'), lock.replaceAll('1.0.1', version));
+    git(repo, 'commit', '-qam', 'chore(release): synchronize Olympic version');
+    const aligned = git(repo, 'rev-parse', 'HEAD');
+    assert.throws(() => verifyRelease({app: 'angular'}, context), /GITHUB_SHA/);
+    verifyRelease({app: 'angular'}, {cwd: repo, env: {GITHUB_SHA: aligned}, nextRelease: {version, gitHead: aligned}});
+    assert.equal(await versionPatch(repo), '');
+    git(repo, 'tag', 'olympic-v1.1.0');
+    commitFile(repo, 'back/Service.java', 'two', 'fix(back): update service');
+    const workshop = await versionPatch(repo);
+    assert.match(workshop, /version = '1.0.2'/);
+    assert.doesNotMatch(workshop, /front\//);
+    execFileSync('git', ['apply', '-'], {cwd: repo, input: workshop});
+    git(repo, 'commit', '-qam', 'chore(release): synchronize Workshop version');
+    assert.equal(await versionPatch(repo), '');
+    const head = git(repo, 'rev-parse', 'HEAD');
+    verifyRelease({app: 'spring-boot'}, {
+      cwd: repo, env: {GITHUB_SHA: head}, nextRelease: {version: '1.0.2', gitHead: head}
+    });
+    git(repo, 'tag', 'workshop-v1.0.2');
+    git(repo, 'checkout', '-q', '--detach', aligned);
+    await assert.rejects(versionPatch(repo), /does not contain workshop-v1.0.2/);
+  });
+}
 
 test('prepare stages release evidence and publish promotes images before a verified retry', async (t) => {
   const repository = temporaryDirectory(t);
@@ -136,9 +161,9 @@ test('prepare stages release evidence and publish promotes images before a verif
   mkdirSync(path.join(repository, 'front'), {recursive: true});
   mkdirSync(runner);
   mkdirSync(reports);
-  writeFileSync(path.join(repository, 'front/package.json'), '{"name":"olympic","version":"0.1.3"}\n');
+  writeFileSync(path.join(repository, 'front/package.json'), '{"name":"olympic","version":"1.0.0"}\n');
   writeFileSync(path.join(repository, 'front/package-lock.json'),
-    '{"name":"olympic","version":"0.1.3","packages":{"":{"version":"0.1.3"}}}\n');
+    '{"name":"olympic","version":"1.0.0","packages":{"":{"version":"1.0.0"}}}\n');
   git(repository, 'config', 'user.name', 'Release Test');
   git(repository, 'config', 'user.email', 'release@example.test');
   git(repository, 'add', 'front/package.json', 'front/package-lock.json');
@@ -167,7 +192,7 @@ test('prepare stages release evidence and publish promotes images before a verif
     RELEASE_REPORTS: reports,
     RUNNER_TEMP: runner
   };
-  const nextRelease = {version: '1.0.0', gitTag: 'olympic-v1.0.0', notes: '# Olympic Participation Tracker\n'};
+  const nextRelease = {gitHead: commit, version: '1.0.0', gitTag: 'olympic-v1.0.0', notes: '# Olympic Participation Tracker\n'};
   const context = {cwd: repository, env: environment, nextRelease, logger: {log() {}}};
 
   await prepare({app: 'angular'}, context);
@@ -192,6 +217,11 @@ test('prepare stages release evidence and publish promotes images before a verif
   await publish({app: 'angular', run}, context);
   const metadata = JSON.parse(readFileSync(path.join(output, 'release-metadata.json')));
   assert.equal(metadata.promotion, 'published');
+  assert.equal(metadata.sourceVersion, nextRelease.version);
+  for (const file of ['package.json', 'package-lock.json']) {
+    assert.deepEqual(readFileSync(path.join(output, 'manifest', file)),
+      execFileSync('git', ['show', `${commit}:front/${file}`], {cwd: repository}));
+  }
   assert.equal(copies, 1);
 
   const files = new Map([
@@ -224,6 +254,28 @@ test('prepare stages release evidence and publish promotes images before a verif
   );
   assert.equal(verified.version, '1.0.0');
   assert.equal(verifiedImages, 1);
+
+  // The original 1.0.0 and 1.0.1 releases formatted their assets from older source versions.
+  const legacyFiles = new Map(files);
+  const legacySources = {};
+  const legacyMetadata = {...metadata, sourceVersion: '0.1.3', sourceDigests: {}};
+  for (const [file, key] of [['package.json', 'package'], ['package-lock.json', 'lock']]) {
+    const raw = files.get(file).toString();
+    const source = Buffer.from(raw.replaceAll('1.0.0', '0.1.3'));
+    legacySources['front/' + file] = source;
+    legacyMetadata.sourceDigests[key] = 'sha256:' + createHash('sha256').update(source).digest('hex');
+    legacyFiles.set(file, Buffer.from(JSON.stringify(JSON.parse(raw), null, 2) + '\n'));
+  }
+  legacyFiles.set('release-metadata.json', Buffer.from(JSON.stringify(legacyMetadata)));
+  const legacy = await verifyExistingRelease(
+    applicationFor('angular'), nextRelease.gitTag, commit, release, environment,
+    {
+      readSource: (file) => legacySources[file],
+      downloadAsset: async (asset) => legacyFiles.get(asset.name),
+      verifyImage: async () => {}
+    }
+  );
+  assert.equal(legacy.version, '1.0.0');
 
   const alteredManifest = new Map(files);
   const alteredLock = JSON.parse(alteredManifest.get('package-lock.json'));
