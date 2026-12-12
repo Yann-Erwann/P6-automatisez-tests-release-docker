@@ -1,3 +1,12 @@
+import com.sun.source.tree.IdentifierTree
+import com.sun.source.util.TreePath
+import com.sun.source.util.TreePathScanner
+import com.sun.source.util.Trees
+import javax.lang.model.element.TypeElement
+import javax.tools.Diagnostic
+import javax.tools.DiagnosticCollector
+import javax.tools.ToolProvider
+
 plugins {
 	id 'org.openapi.generator' version '7.28.0'
 	id 'org.springframework.boot' version '4.2.0'
@@ -71,6 +80,57 @@ openApiGenerate {
 			openApiNullable: 'true',
 			sourceFolder: '.'
 	]
+}
+
+// The Spring templates include imports for optional features even when unused.
+// Ask javac which types the generated declarations reference, including annotations.
+class ImportUsage extends TreePathScanner<Void, Void> {
+	Trees trees
+	String packageName
+	Set<String> declared
+	Set<String> used = []
+
+	@Override
+	Void visitIdentifier(IdentifierTree node, Void context) {
+		def type = trees.getElement(currentPath)
+		if (type instanceof TypeElement && type.enclosingElement.toString() != packageName) {
+			def name = type.qualifiedName.toString()
+			used.add(declared.contains(name) ? name : type.enclosingElement.toString() + '.*')
+		}
+		return null
+	}
+}
+
+tasks.named('openApiGenerate') {
+	def libraries = configurations.compileClasspath
+	def generated = generatedJava.asFileTree.matching { include '**/*.java' }
+	inputs.files(libraries).withNormalizer(ClasspathNormalizer)
+	doLast {
+		workerExecutor.await()
+		def compiler = ToolProvider.systemJavaCompiler
+		compiler.getStandardFileManager(null, null, null).withCloseable { files ->
+			def options = ['-proc:none', '-classpath', libraries.asPath]
+			def sources = files.getJavaFileObjectsFromFiles(generated.files)
+			def diagnostics = new DiagnosticCollector()
+			def analysis = compiler.getTask(null, files, diagnostics, options, null, sources)
+			def units = analysis.parse().toList()
+			analysis.analyze()
+			def errors = diagnostics.diagnostics.findAll { it.kind == Diagnostic.Kind.ERROR }
+			if (errors) {
+				throw new GradleException(errors.join('\n'))
+			}
+			units.each { unit ->
+				def imports = unit.imports.findAll { !it.static }*.qualifiedIdentifier*.toString() as Set
+				def usage = new ImportUsage(trees: Trees.instance(analysis),
+						packageName: unit.packageName.toString(), declared: imports)
+				unit.typeDecls.each { usage.scan(TreePath.getPath(unit, it), null) }
+				def unused = (imports - usage.used).collect { "import $it;".toString() }
+				def source = new File(unit.sourceFile.toUri())
+				def lines = source.readLines('UTF-8').findAll { !unused.contains(it) }
+				source.setText(lines.join('\n') + '\n', 'UTF-8')
+			}
+		}
+	}
 }
 
 compileJava.dependsOn tasks.openApiGenerate
