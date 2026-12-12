@@ -8,10 +8,9 @@ import {
   releaseImageCoordinates,
   semanticVersion,
   validateReleaseEnvironment,
-  versionAngularDocuments,
-  versionWorkshopDocument,
   verifyQualifiedImageTag
 } from './release-plugin.mjs';
+import {checkSourceVersion, gitBlob, manifestKeys, manifestPaths} from './source-manifests.mjs';
 
 const releaseDirectory = path.dirname(fileURLToPath(import.meta.url));
 
@@ -24,24 +23,6 @@ function git(arguments_, options = {}) {
     throw new Error(`git ${arguments_.join(' ')} failed: ${result.stderr.trim()}`);
   }
   return {status: result.status, stdout: result.stdout.trim(), stderr: result.stderr.trim()};
-}
-
-function gitBlob(commit, file, cwd = releaseDirectory) {
-  if (!/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(commit)
-      || !/^[A-Za-z0-9._/-]+$/.test(file) || file.split('/').includes('..')) {
-    throw new Error('Invalid Git blob coordinates.');
-  }
-  const result = spawnSync('git', ['show', `${commit}:${file}`], {
-    cwd,
-    maxBuffer: 16 * 1024 * 1024
-  });
-  if (result.error) {
-    throw result.error;
-  }
-  if (result.status !== 0) {
-    throw new Error(`Cannot read ${file} at ${commit}: ${result.stderr.toString('utf8').trim()}`);
-  }
-  return result.stdout;
 }
 
 export function applicationVersions(application, cwd = releaseDirectory) {
@@ -128,25 +109,31 @@ function requiredAssetNames(application) {
 function validateVersionedManifest(application, version, contents, metadata, tagCommit, options) {
   const readSource = options.readSource
     ?? ((file) => gitBlob(tagCommit, file, options.repositoryRoot ?? releaseDirectory));
-  if (application.id === 'angular') {
-    const sourcePackage = readSource('front/package.json');
-    const sourceLock = readSource('front/package-lock.json');
-    const transformed = versionAngularDocuments(sourcePackage, sourceLock, version);
-    if (metadata.sourceVersion !== transformed.sourceVersion
-        || metadata.sourceDigests?.package !== sha256(sourcePackage)
-        || metadata.sourceDigests?.lock !== sha256(sourceLock)
-        || contents.get('package.json').toString('utf8') !== transformed.packageContent
-        || contents.get('package-lock.json').toString('utf8') !== transformed.lockContent) {
-      throw new Error('The Angular release manifests do not match the tagged sources.');
+  // The first two releases of each application published rewritten copies, before Git synchronization.
+  const legacy = (version === '1.0.0' || version === '1.0.1') && metadata.sourceVersion !== version;
+  for (const file of manifestPaths[application.id]) {
+    const source = readSource(file);
+    const asset = contents.get(path.basename(file));
+    let expected = source;
+    if (legacy) {
+      checkSourceVersion(file, source, metadata.sourceVersion);
+      if (application.id === 'angular') {
+        const document = JSON.parse(source);
+        document.version = version;
+        if (file === 'front/package-lock.json') document.packages[''].version = version;
+        expected = Buffer.from(`${JSON.stringify(document, null, 2)}\n`);
+      } else {
+        expected = Buffer.from(source.toString('utf8').replace(
+          /^version\s*=\s*(['"])([^'"]+)\1\s*$/gm, `version = '${version}'`));
+      }
+    } else {
+      checkSourceVersion(file, source, version);
     }
-    return;
-  }
-  const source = readSource('back/build.gradle');
-  const transformed = versionWorkshopDocument(source.toString('utf8'), version);
-  if (metadata.sourceVersion !== transformed.sourceVersion
-      || metadata.sourceDigests?.gradle !== sha256(source)
-      || contents.get('build.gradle').toString('utf8') !== transformed.content) {
-    throw new Error('The Workshop release manifest does not match the tagged source.');
+    if ((!legacy && metadata.sourceVersion !== version)
+        || metadata.sourceDigests?.[manifestKeys[file]] !== sha256(source)
+        || !asset.equals(expected)) {
+      throw new Error(`The ${application.title} release manifests do not match the tagged sources: ${file}.`);
+    }
   }
 }
 

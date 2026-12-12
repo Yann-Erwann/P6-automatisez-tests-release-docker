@@ -7,7 +7,7 @@
 | [ADR-0003 · Qualifier les images avant publication](0003-qualifier-les-images-avant-publication.md) | Les trois images du commit `e0c1c5f` ont été publiées sur GHCR et testées par digest après téléchargement. |
 | [ADR-0004 · Corriger le runtime de Workshop et qualifier PostgreSQL avec l’API](0004-corriger-le-runtime-workshop.md) | L’API Spring Boot 4 et PostgreSQL 17.12 avec `gosu` recompilé ont passé ensemble la recette HTTP après publication. |
 | [ADR-0005 · Contrôler la publication des images](0005-controler-la-publication-des-images.md) | Le contrôle obligatoire est actif sur `main`. Signatures, attestations de provenance et SBOM vérifiés pour les trois digests. |
-| [ADR-0006 · Versionner indépendamment les deux applications](0006-versionner-independamment-les-applications.md) | Deux releases sémantiques indépendantes sont configurées ; la première exécution sur GitHub reste à vérifier. |
+| [ADR-0006 · Versionner indépendamment les deux applications](0006-versionner-independamment-les-applications.md) | Deux historiques publiés jusqu’à 1.0.1. Synchronisation dans les PR vérifiée localement le 12 décembre 2026. |
 
 ## Cadre fixé par la mission
 
@@ -19,4 +19,4 @@ Pour `CI-001` et `CI-002`, le **Bilan CI** de `main` présente les compteurs JUn
 
 ## Version et déclenchement des releases
 
-Au 10 décembre 2026, le dépôt GitHub compte zéro tag Git et zéro GitHub Release. Le workflow configure désormais deux historiques indépendants et une première version `1.0.0`, mais `REL-001` et `REL-002` restent à vérifier sur GitHub après fusion. Les manifestes fournis `0.1.3` et `0.2.4` restent intacts ; leurs copies versionnées sont jointes aux releases. [Décision](0006-versionner-independamment-les-applications.md) · [Tags Git](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/tags) · [Releases GitHub](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/releases)
+Les deux applications ont publié les versions `1.0.0` et `1.0.1` le 10 décembre 2026. Pour REL-002, le contrôle ajouté le 12 décembre vérifie dès la PR les versions attendues dans les manifestes. Les quatre tags historiques sont conservés. La première publication avec synchronisation dans les sources reste à vérifier sur GitHub. [Décision](0006-versionner-independamment-les-applications.md) · [Tags Git](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/tags) · [Releases GitHub](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/releases)

@@ -27,6 +27,31 @@ Les suites Angular et Spring Boot se trouvent dans `front/` et `back/`. Le lance
 
 Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie aussi les anciennes publications en retrouvant leur signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
 
+## Synchroniser les versions dans la PR
+
+Le job **Moteur de release** vérifie les PR et les push sur la branche par défaut. Le [calcul des versions](scripts/release/sync-versions.mjs) relit les objets Git de `HEAD` avec l’historique complet et les tags. Il applique à chaque application le même analyseur de commits que la publication. Une application sans changement publiable garde sa version stable.
+
+En cas d’écart, télécharger l’artefact `versions-<SHA>-<tentative>` de la PR et extraire `versions.patch`. Examiner le diff et vérifier qu’il concerne exclusivement les champs de version des trois manifestes autorisés. Depuis la racine de la branche de travail, utiliser le chemin du fichier extrait.
+
+```bash
+git apply --stat /chemin/versions.patch
+git apply --check /chemin/versions.patch
+git apply /chemin/versions.patch
+git diff -- front/package.json front/package-lock.json back/build.gradle
+```
+
+Le même correctif peut être produit localement depuis un clone complet contenant les tags des deux applications. Après l’installation des [dépendances de release](../README.md#produire-les-releases-sémantiques), exécuter depuis la racine du dépôt. Le calcul porte sur les commits de la branche. En cas de succès, un fichier vide indique que les versions correspondent. Si les tags sont absents de la copie de travail, utiliser l’artefact de la PR.
+
+```bash
+correctif=$(mktemp -d)/versions.patch
+mise exec node@26.15.0 -- node .github/scripts/release/sync-versions.mjs > "$correctif" &&
+  printf 'Correctif disponible dans %s\n' "$correctif"
+```
+
+Inclure le correctif dans la PR. Pour un commit limité à cet alignement, utiliser par exemple `chore(release): synchronize application versions`. La CI vérifie ensuite le nouveau SHA. Si la branche cible a avancé, actualiser la PR et recalculer les versions.
+
+Le message de fusion peut changer le résultat de l’analyse. Conserver le niveau de changement des commits applicatifs et éviter d’introduire un `fix` ou un `feat` dans une fusion purement technique. Le [plugin](scripts/release/release-plugin.mjs) contrôle le SHA et les versions avant la création du tag. En cas d’écart sur la branche principale, intégrer le correctif par une nouvelle PR. Les tags publiés restent intacts.
+
 ## Revue des changements
 
 Dependabot vérifie chaque semaine les références aux actions dans les workflows et dans les actions composites locales. Il propose les versions ordinaires au moins sept jours après leur publication. Ce délai concerne uniquement les montées de version. [Configuration Dependabot](dependabot.yml) · [Délai et mises à jour de sécurité](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference#cooldown)
