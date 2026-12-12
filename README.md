@@ -240,6 +240,7 @@ Les tests applicatifs, la validation de la CI et les analyses de sources démarr
 | Trivy, secrets et configuration | Secrets du contenu analysé et erreurs de configuration d’infrastructure. |
 | zizmor et actionlint | Sécurité des workflows GitHub Actions et validité de leur configuration. |
 | Trivy, images | Paquets des images OCI, inventaire CycloneDX et occurrences élevées et critiques par image. |
+| Catalogue KEV de la CISA | CVE dont l’exploitation a été observée, recherchées dans les résultats OSV et les images analysées par Trivy. [Lire le rapport](.github/README.md#vérifier-les-cve-déjà-exploitées) |
 | OWASP ZAP | Analyse passive des réponses Olympic et Workshop, y compris les créations, les erreurs HTTP et les cas limites. Les requêtes circulent sur un réseau interne et les écritures utilisent une base éphémère. [Parcours et statuts attendus](.github/config/zap.yaml) |
 
 CodeQL et OSV bloquent à partir d’un score de sécurité de 7/10. Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, demande une revue. Trivy bloque les secrets détectés et les configurations élevées ou critiques. Un diagnostic actionlint, une alerte zizmor élevée ou une alerte ZAP élevée bloque aussi la publication.

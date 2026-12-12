@@ -66,6 +66,23 @@ Pour Olympic, la recette lit le site et ses données, demande un fichier absent 
 
 Pour Workshop, ZAP observe les cinq opérations du contrat sur PostgreSQL éphémère, dont la relecture de l’atelier à partir de l’identifiant retourné par le POST. La recette vérifie aussi le corps obligatoire, le type de contenu et la conversion des paramètres, y compris à la borne supérieure de l’entier 32 bits. Le plafond global du corps JSON, les délais, les ressources et HTTPS restent à qualifier sur la cible d’exploitation pour PROD-003. [Contrat HTTP de recette](../docker/workshop/openapi.yaml)
 
+## Vérifier les CVE déjà exploitées
+
+Le [contrôle KEV](scripts/security/kev.py) compare les identifiants des rapports OSV et Trivy au [catalogue de la CISA](https://www.cisa.gov/known-exploited-vulnerabilities-catalog). Toute correspondance bloque la publication, même pour une gravité faible. La surveillance réutilise le contrôle des images et échoue en cas de correspondance. Les seuils de gravité et les rapports SARIF restent en place.
+
+Dans les artefacts OSV, des images et de surveillance, ouvrir `kev.json`. Chaque rapport indique les CVE distinctes, les correspondances dans `matches` et le nombre de résultats sans identifiant CVE dans `withoutCve`. Le bilan des images compte les CVE du KEV par image. Une CVE élevée peut figurer dans les deux colonnes. Si OSV bloque déjà sur le score, consulter d’abord `policy.json`.
+
+Pour rejouer la comparaison depuis la racine sur les fichiers extraits d’un artefact Workshop, utiliser Python 3.9 ou ultérieur.
+
+```bash
+python3 .github/scripts/security/kev.py /chemin/spring-boot.trivy.json /chemin/postgres.trivy.json
+python3 .github/scripts/security/kev.py --catalog /chemin/catalogue.json /chemin/osv.sarif
+```
+
+Le script produit du JSON. Les actions [source-policy](actions/source-policy/action.yml) et [scan-image](actions/scan-image/action.yml) appliquent le blocage. Sans `--catalog`, le script télécharge le catalogue et, en cas d’erreur, essaie son [miroir officiel](https://github.com/cisagov/kev-data). Si des CVE sont présentes et qu’aucun catalogue valide ne peut être lu, le job échoue. Sans CVE, le script évite tout téléchargement et met `catalog` à `null`.
+
+Pour examiner une correspondance, retrouver le paquet, sa version, le digest et l’usage du composant. Un résultat vide laisse à vérifier les avis sans CVE, les failles non répertoriées et les conditions réelles d’exposition. [Décision de qualification](../adr/0005-controler-la-publication-des-images.md#vulnérabilités-dont-lexploitation-est-connue)
+
 ## Lire le résultat de Gitleaks
 
 Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. Un seul faux positif est reconnu, à la ligne 3 de `back/k8s/secret.yaml` pour la règle `kubernetes-secret-yaml`. Le commit d’origine (`85ca57ab` sur GitHub, `00ebc3a` en local) contient uniquement le nom de compte `postgres` dans la clé `data.username`. Toute autre détection fait échouer le contrôle obligatoire. Pour examiner un échec, ouvrir le rapport SARIF expurgé du job et relever la règle et l’emplacement. [Décision de qualification](../adr/0005-controler-la-publication-des-images.md) · [Contrôle des sources](workflows/reusable-security.yml)
