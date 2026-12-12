@@ -5,7 +5,6 @@ import fr.oc.devops.backend.models.NewNotion;
 import fr.oc.devops.backend.models.Notion;
 import fr.oc.devops.backend.services.NotionService;
 import org.modelmapper.ModelMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -14,11 +13,13 @@ import java.util.List;
 @RestController
 public class NotionController implements NotionsApi {
 
-    @Autowired
-    private NotionService service;
+    private final NotionService service;
+    private final ModelMapper mapper;
 
-    @Autowired
-    private ModelMapper mapper;
+    public NotionController(NotionService service, ModelMapper mapper) {
+        this.service = service;
+        this.mapper = mapper;
+    }
 
     @Override
     public ResponseEntity<Notion> createNotion(NewNotion newNotion) {

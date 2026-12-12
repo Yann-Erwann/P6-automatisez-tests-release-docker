@@ -4,7 +4,6 @@ import fr.oc.devops.backend.models.Notion;
 import fr.oc.devops.backend.models.NotionModel;
 import fr.oc.devops.backend.repositories.NotionRepository;
 import org.modelmapper.ModelMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -14,11 +13,13 @@ import java.util.stream.StreamSupport;
 @Service
 public class NotionService {
 
-    @Autowired
-    private NotionRepository repository;
+    private final NotionRepository repository;
+    private final ModelMapper mapper;
 
-    @Autowired
-    private ModelMapper mapper;
+    public NotionService(NotionRepository repository, ModelMapper mapper) {
+        this.repository = repository;
+        this.mapper = mapper;
+    }
 
     public Notion create(Notion notion) {
 
