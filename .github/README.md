@@ -25,7 +25,7 @@ Ce dépôt industrialise Olympic Participation Tracker (Angular et Nginx) et Wor
 
 Les suites Angular et Spring Boot se trouvent dans `front/` et `back/`. Le lanceur commun les exécute et collecte leurs rapports JUnit. Les tests de la CI elle-même sont regroupés sous `tests/`. Les cas unitaires couvrent notamment les règles Trivy et le plugin de release. Les cas d’intégration exercent le lanceur, les conditions de publication et la transmission des candidates. Les jeux de données SARIF et les événements GitHub simulés ont chacun leur répertoire. [Lanceur commun](scripts/tests/run-tests.py) · [Tests unitaires](tests/unit/) · [Tests d’intégration](tests/integration/) · [Échantillons SARIF](tests/fixtures/) · [Événements](tests/events/)
 
-Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie aussi les anciennes publications en retrouvant leur signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
+Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie les images du dernier push réussi sur la branche par défaut. Il retrouve le signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
 
 ## Synchroniser les versions dans la PR
 
@@ -72,14 +72,14 @@ Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. U
 
 ## Contrôles locaux
 
-Exécuter les commandes depuis la racine du dépôt. Dans le pipeline principal, le job **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)
+Exécuter les commandes depuis la racine du dépôt. Pour reproduire la CI, lancer zizmor dans une copie sans dépendances installées sous `.github/`. Sinon, le scanner peut aussi analyser les workflows contenus dans `node_modules/`. Dans le pipeline principal, **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)
 
 | Outil | Ce qu’il permet de vérifier dans ce projet |
 | --- | --- |
 | actionlint | Validité des expressions GitHub Actions, dépendances entre jobs et appels de workflows réutilisables. |
 | zizmor | Sécurité des workflows et actions composites, notamment leurs permissions et l’utilisation du contexte GitHub. |
 | ShellCheck | Erreurs de shell dans les commandes Bash des workflows, les actions composites et les suites Bats. |
-| Bats | Comportement des contrôles de CI dans les suites unitaires et d’intégration. Les suites utilisent Bash, jq, yq v4 de Mike Farah et Node.js 20 ou ultérieur. |
+| Bats | Comportement des contrôles de CI dans les suites unitaires et d’intégration. Les essais locaux utilisent Bash, jq, yq v4 de Mike Farah et Node.js 22.23.5. |
 | act | Graphe des jobs pour un événement donné et exécution locale ciblée du lanceur Python. |
 
 ```bash
@@ -95,9 +95,9 @@ Pour exécuter Bats, installer le moteur d’expressions dans un dossier tempora
   set -e
   outils=$(mktemp -d)
   trap 'rm -rf -- "$outils"' EXIT
-  npm install --prefix "$outils" --ignore-scripts --no-audit --no-fund @actions/expressions@0.3.62
+  mise exec node@22.23.5 -- npm install --prefix "$outils" --ignore-scripts --no-audit --no-fund @actions/expressions@0.3.62
   export P6_EXPRESSIONS_MODULE="$outils/node_modules/@actions/expressions/dist/index.js"
-  bats .github/tests/unit .github/tests/integration
+  mise exec node@22.23.5 -- bats .github/tests/unit .github/tests/integration
 )
 ```
 

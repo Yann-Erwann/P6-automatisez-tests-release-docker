@@ -218,15 +218,15 @@ Sur chaque push et chaque PR, **Tests** exécute les suites Angular et Spring Bo
 
 | Job | Commandes de test | Fichiers qui déterminent la clé du cache de dépendances |
 | --- | --- | --- |
-| `Tests / angular` | `npm ci` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
+| `Tests / angular` | `npm ci --include=dev --no-audit --no-fund` puis `npm test` avec Node.js 22 et Chrome | `front/package-lock.json` |
 | `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
-| `Validation CI / Moteur de release` | `npm ci` puis `npm test` avec Node.js 26.15.0 | `.github/scripts/release/package-lock.json` |
+| `Validation CI / Moteur de release` | `npm ci --ignore-scripts --no-audit --no-fund` puis `npm test` avec Node.js 26.15.0 | `.github/scripts/release/package-lock.json` |
 
 Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le [bilan final](.github/workflows/reusable-summary.yml) regroupe les tableaux **Tests**, **Validation de la CI**, **Sécurité**, **Images GHCR** et **Releases sémantiques** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
 
 Pour retrouver le détail d’un test, télécharger l’artefact `junit-<application>-<sha>-<tentative>` de la même exécution. Sur une pull request, le SHA correspond à la fusion de test avec la branche cible. Pour vérifier le cache, retrouver la même clé lors de deux exécutions successives sur la même branche et consulter l’étape de préparation de Node.js ou du JDK. [Artefacts GitHub Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)
 
-Pour réutiliser le workflow de tests dans un dépôt où une seule application se trouve à la racine, conserver le contenu de `.github/`, puis définir la variable de dépôt GitHub Actions `CI_TEST_PROJECTS`. Sa valeur est `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
+La variable GitHub Actions `CI_TEST_PROJECTS` configure la matrice du [workflow de tests](.github/workflows/reusable-tests.yml). Pour des tests seuls dans un dépôt mono-application, sa valeur peut être `[{"app":"angular","path":"."}]` pour Olympic ou `[{"app":"spring-boot","path":"."}]` pour Workshop. Dans ce dépôt, la matrice cible `front/` et `back/` par défaut.
 
 ### Lire les contrôles de sécurité
 
@@ -250,7 +250,7 @@ Le **Bilan CI** relie chaque contrôle à son job. Les colonnes de gravité des 
 
 ### Qualifier et publier les images sur GHCR
 
-Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` pour Olympic et deux pour Workshop, une pour l’API et une pour PostgreSQL. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 », créer un atelier lié à la notion « Docker » et le relire par son identifiant. Pour réutiliser cette CI dans un dépôt mono-application, conserver les workflows de CI et les actions locales sous `.github/actions/` et le dossier `docker/olympic/` ou `docker/workshop/` correspondant.
+Sur un push ou une pull request, Buildx construit une archive OCI `linux/amd64` pour Olympic et deux pour Workshop, une pour l’API et une pour PostgreSQL. Le runner démarre la candidate dans un projet Compose temporaire. Olympic doit servir le JSON du starter à l’identique. Workshop doit retrouver « Workshop 1 », créer un atelier lié à la notion « Docker » et le relire par son identifiant. La chaîne complète s’appuie sur les deux répertoires de sources, leurs fichiers Docker et les deux historiques de tags. Adapter aussi ces chemins et la sélection des versions avant de réutiliser la livraison dans un dépôt mono-application.
 
 Dans **Bilan CI → Images GHCR**, **Voir le contrôle CI** ouvre le job qui a contrôlé l’image pour cette exécution. Quand sa publication est confirmée, **Voir l’image sur GHCR** ouvre la fiche du paquet avec ses tags et sa commande de téléchargement. Sur une branche de travail ou une pull request, **Voir les versions déjà publiées** ouvre la même fiche si elle est accessible publiquement. Le résultat de la révision en cours figure dans sa propre colonne.
 
