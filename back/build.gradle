@@ -16,11 +16,13 @@ repositories {
 	mavenCentral()
 }
 
+def generatedJava = layout.projectDirectory.dir('src/main/java-generated')
+
 sourceSets {
 	main {
 		java {
 			srcDirs 'src/main/java'
-			srcDirs 'src/main/java-generated'
+			srcDir generatedJava
 		}
 	}
 }
@@ -53,7 +55,13 @@ openApiGenerate {
 	inputSpec = "$rootDir/src/main/resources/specs/openapi.yaml".toString()
 	apiPackage = "fr.oc.devops.backend"
 	modelPackage = "fr.oc.devops.backend.models"
+	outputDir.set(generatedJava)
+	globalProperties = [apis: '', models: '']
 	configOptions = [
+			useJspecify: 'true',
+			generateJsonIncludeAnnotations: 'false',
+			generateJsonSetterNullsAnnotations: 'false',
+			hideGenerationTimestamp: 'true',
 			dateLibrary: "java8",
 			interfaceOnly: "true",
 			skipDefaultInterface: "true",
@@ -61,7 +69,7 @@ openApiGenerate {
 			useJackson3: "true",
 			library: 'spring-boot',
 			openApiNullable: 'true',
-			sourceFolder: "../../../src/main/java-generated".toString()
+			sourceFolder: '.'
 	]
 }
 

@@ -4,6 +4,7 @@ import fr.oc.devops.backend.WorkshopsApi;
 import fr.oc.devops.backend.models.NewWorkshop;
 import fr.oc.devops.backend.models.Workshop;
 import fr.oc.devops.backend.services.WorkshopService;
+import org.jspecify.annotations.Nullable;
 import org.modelmapper.ModelMapper;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.RestController;
@@ -30,7 +31,7 @@ public class WorkshopController implements WorkshopsApi {
     }
 
     @Override
-    public ResponseEntity<List<Workshop>> listWorkshops(Integer limit) {
+    public ResponseEntity<List<Workshop>> listWorkshops(@Nullable Integer limit) {
 
         List<Workshop> result = service.getAll();
 
