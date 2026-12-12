@@ -1,23 +1,19 @@
 # P6 · Industrialiser deux applications avec Docker et une CI/CD commune
 
-Emma, responsable chez Web Device 34, veut pouvoir livrer deux applications indépendamment et réutiliser la même chaîne de tests, de construction d’images et de release. L’équipe dispose des deux starters et de leurs tests. Le premier jalon est d’obtenir un build, un rapport JUnit et une réponse de chaque application sur le poste de développement.
+Les deux applications démarrent indépendamment. Choisir le parcours Docker pour une recette ou le guide du starter pour développer et tester dans une copie locale. Les commandes partent de la racine du dépôt sauf indication contraire.
 
-| Application | Frontière d’exécution | Cible sous Docker |
+| Application | Environnement local | Docker Compose |
 | --- | --- | --- |
-| [Olympic Participation Tracker](front/README.md) | Angular charge `assets/mock/olympic.json` avec le site. Il peut démarrer seul. | Nginx sert les fichiers compilés sur `http://localhost`. |
-| [Workshop Organizer Web API](back/README.md) | Spring Boot gère les ateliers et les notions. La lecture d’un atelier passe par PostgreSQL. | Un second Compose démarre l’API sur `http://localhost:8080` après la mise à disposition de sa base. |
+| [Olympic Participation Tracker](front/README.md) | Angular 22.3.3, CLI 22.3.1, Node.js 22.23.5 et npm 10.9.9 | [Nginx 1.30](#olympic) sert le site et le JSON fourni sur [le port 80](http://127.0.0.1/). |
+| [Workshop Organizer Web API](back/README.md) | Spring Boot 4.2.0, Gradle 8.14.8 via le wrapper et JDK 21 | [L’API et PostgreSQL 17.12](#workshop) démarrent ensemble. L’API utilise une JRE 21 et répond sur [le port 8080](http://127.0.0.1:8080/api/workshops). |
 
-## État et choix à trancher
-
-Les cinq tests Angular et les deux tests de services Java ont réussi en copie isolée. Les deux images ont ensuite été construites et démarrées. Dans Chromium, Nginx a servi les cinq pays du JSON fourni. Un atelier créé depuis l’API conteneurisée a été relu par HTTP et directement dans PostgreSQL 13.23. Les commandes de construction figurent [ci-dessous](#construire-les-deux-images).
-
-Les deux environnements de recette se trouvent dans `docker/`. Olympic sert le site avec Nginx. Workshop démarre l’API après une connexion SQL réussie à PostgreSQL 17.12 avec le rôle applicatif. Lors de la recette, l’API a retrouvé l’atelier et sa notion après recréation de la base sur son volume. Les scans initiaux ont relevé des alertes critiques dans le WAR et dans `gosu`. Le workflow qualifie désormais Spring Boot 4 avec la base PostgreSQL corrigée et conserve le résultat pour chaque commit. [Compose Olympic](docker/olympic/docker-compose.yml) · [Compose Workshop](docker/workshop/docker-compose.yml) · [Décision de sécurité](adr/0001-securiser-les-environnements-compose.md)
-
-GitHub Actions exécute les tests et conserve les rapports JUnit. Une fois les tests réussis, chaque application passe sa propre recette d’image. Sur la branche par défaut, la publication dans GHCR exige la réussite des contrôles de sources, des tests et de la qualification de toutes les images. [Workflow de test](.github/workflows/ci.yml) · [Qualification Docker](.github/workflows/reusable-container.yml)
+Le [lanceur Python](#exécuter-les-tests-en-local-avec-le-lanceur-commun) exécute les suites locales. [GitHub Actions](#vérifier-les-tests-dans-github-actions) exécute npm et Gradle, collecte les rapports JUnit puis qualifie les images. Sur la branche par défaut, le workflow publie les images qualifiées sur GHCR et calcule les [releases de chaque application](#produire-les-releases-sémantiques).
 
 ## Démarrer avec Docker Compose
 
-Exécuter les commandes depuis la racine avec Docker Compose récent, prenant en charge `configs.content` et `up --wait`. Chaque projet peut démarrer seul. Compose construit son image applicative si elle manque localement. Un premier démarrage de Workshop construit aussi `workshop-postgres:17.12` à partir de la base officielle épinglée. Après une mise à jour des Dockerfiles, ajouter `--build` à `up -d --wait` pour reconstruire les images locales. Les ports hôtes sont publiés sur `127.0.0.1`.
+Docker doit disposer de BuildKit et Compose doit accepter `configs.content` et `up --wait`. Vérifier `docker version`, `docker compose version` et l’espace libre pour les images et les volumes. Les essais utilisent Docker 29.9.1 et Compose 5.6.0. Les ports sont publiés sur `127.0.0.1`.
+
+Les deux fichiers Compose de la mission sont sous `docker/`. Les références `olympic-games:0.1.3` et `workshop-organizer:0.2.4` y désignent des images **locales**. Ces noms historiques restent fixes même quand les manifestes changent. Utiliser `--build` au premier démarrage et après modification des sources ou des Dockerfiles. Pour redémarrer les mêmes images déjà construites, omettre cette option.
 
 Dans VS Code, ouvrir la palette de commandes et choisir **Tâches : exécuter la tâche**, puis **P6 · Piloter les services Docker**. Sélectionner la cible puis l’action. **Reprendre** réactive un service en pause. **Arrêter** conserve les conteneurs et le volume PostgreSQL pour le prochain démarrage. Pour Workshop, préparer d’abord le fichier `compose.env` décrit ci-dessous.
 
@@ -28,11 +24,12 @@ Avec **VS Code Remote SSH**, faire **Ctrl+clic** (⌘+clic sur macOS) sur le lie
 ### Olympic
 
 ```bash
-docker compose -f docker/olympic/docker-compose.yml up -d
-curl -fsS http://127.0.0.1/assets/mock/olympic.json
+docker compose -f docker/olympic/docker-compose.yml config --quiet
+docker compose -f docker/olympic/docker-compose.yml up -d --build --wait
+curl -fsS --retry 4 --retry-connrefused "http://127.0.0.1:${OLYMPIC_PORT:-80}/assets/mock/olympic.json"
 ```
 
-Ouvrir `http://localhost` pour voir les cinq pays. Si le port 80 est occupé, définir `OLYMPIC_PORT` avant le démarrage et ouvrir le port choisi. Pour arrêter le site, utiliser `docker compose -f docker/olympic/docker-compose.yml down`.
+Par défaut, ouvrir `http://localhost` pour voir les cinq pays. Si le port 80 est occupé, exporter `OLYMPIC_PORT` avec un port libre avant le démarrage et ouvrir le port choisi. Pour arrêter le site, utiliser `docker compose -f docker/olympic/docker-compose.yml down`.
 
 ### Workshop
 
@@ -55,19 +52,20 @@ dossier_workshop="${XDG_CONFIG_HOME:-$HOME/.config}/p6-workshop"
 )
 ```
 
-À chaque démarrage, reprendre le même fichier d’environnement. Il contient les chemins des secrets. Le rôle `workshops_user` lit et crée les données métier. Hibernate valide le schéma initialisé par PostgreSQL. [Configuration Workshop](docker/workshop/docker-compose.yml)
+Si 8080 est occupé, exporter `WORKSHOP_PORT` avec un port libre avant le démarrage. À chaque démarrage, reprendre le même fichier d’environnement. Il contient les chemins des secrets. Le rôle `workshops_user` lit et crée les données métier. Hibernate valide le schéma initialisé par PostgreSQL. [Configuration Workshop](docker/workshop/docker-compose.yml)
 
 ```bash
 dossier_workshop="${XDG_CONFIG_HOME:-$HOME/.config}/p6-workshop"
-docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml up -d --wait
-curl -fsS http://127.0.0.1:8080/api/workshops
+docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml config --quiet
+docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml up -d --build --wait
+curl -fsS "http://127.0.0.1:${WORKSHOP_PORT:-8080}/api/workshops"
 ```
 
 Pour tester le backend dans le navigateur, ouvrir [Swagger UI](http://127.0.0.1:8080/) sur le port de Workshop. En SSH, utiliser l’adresse locale indiquée pour ce port dans VS Code. Swagger UI charge le [fichier OpenAPI de recette](docker/workshop/openapi.yaml), également servi sous `/openapi.yaml`. Si le conteneur existe déjà, la commande Compose ci-dessus applique la configuration.
 
-Dans **GET /workshops**, cliquer sur **Try it out**, puis **Execute**. Pour tester une écriture, créer la notion « Tests API » avec **POST /notions**, puis l’atelier qui lui est associé avec **POST /workshops**. Les deux créations renvoient HTTP 200. Copier l’`id` de la réponse dans **GET /workshops/{workshopId}** pour relire l’atelier.
+Dans **GET /workshops**, cliquer sur **Try it out**, puis **Execute**. Sur une base de recette dédiée, créer la notion « Tests API » avec **POST /notions**, puis l’atelier qui lui est associé avec **POST /workshops**. Les deux créations renvoient HTTP 200. Copier l’`id` de la réponse dans **GET /workshops/{workshopId}** pour relire l’atelier.
 
-Sur un volume neuf, la réponse inclut « Workshop 1 », lié à la notion « Docker ». Le port de l’API se règle avec `WORKSHOP_PORT` si 8080 est occupé. La base utilise le volume nommé `postgres_data` du projet Compose et communique sur le réseau interne. Pour arrêter les services en conservant les ateliers, utiliser la commande suivante.
+Sur un volume neuf, la réponse inclut « Workshop 1 », lié à la notion « Docker ». La base utilise le volume nommé `postgres_data` du projet Compose et communique sur le réseau interne. Pour arrêter les services en conservant les ateliers, utiliser la commande suivante.
 
 ```bash
 docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/docker-compose.yml down
@@ -76,7 +74,7 @@ docker compose --env-file "$dossier_workshop/compose.env" -f docker/workshop/doc
 <details>
 <summary>Reprendre une première initialisation interrompue</summary>
 
-Sur un volume neuf, la préparation des tables, du rôle et des droits s’exécute dans une seule transaction. Si elle échoue, par exemple parce que les deux mots de passe sont identiques, PostgreSQL peut redémarrer sur le volume déjà initialisé tandis que la sonde applicative reste en échec. Conserver le secret administrateur initial et corriger le fichier applicatif dans le répertoire privé. Après avoir confirmé dans les journaux l’échec de la première transaction, remonter les fichiers et rejouer cette initialisation sur le même volume.
+Sur un volume neuf, une transaction prépare les tables, le rôle et les droits. Si les deux mots de passe sont identiques, elle échoue et la sonde SQL reste en échec. Vérifier dans les journaux de `db` que le serveur a fini son initialisation et que le script `10-workshop.sql` a échoué. Si `initdb` lui-même a échoué, résoudre d’abord la cause. Pour rejouer la transaction sur le même volume, conserver le secret administrateur et corriger le fichier du secret applicatif.
 
 ```bash
 (
@@ -97,73 +95,52 @@ Sur un volume neuf, la préparation des tables, du rôle et des droits s’exéc
 
 ## Prendre en main les starters
 
-Toute modification des starters `front/` et `back/` requiert une autorisation explicite. Les conventions de contribution indiquent la révision de référence. Exécuter installations, tests, builds et démarrages dans des copies de travail hors du dépôt. Cette règle couvre aussi le JSON olympique et les fichiers générés par Angular ou Gradle.
+Les [conventions de contribution](CONTRIBUTING.md#périmètre-et-exigences) protègent les starters. Les deux guides copient dans `/tmp` le contenu actuel des fichiers suivis, y compris les modifications de travail. Cette méthode laisse les caches, les builds précédents et les sources générées hors de la copie. Utiliser Bash, Git, GNU tar et `mise`.
 
 ### 1. Tester Angular dans une copie de travail
 
-Le verrou npm fixe Angular à **22.3.3** et la CLI à **22.3.1**. Le README du starter décrit Angular 14.1 et Node 20.11.0. La CLI verrouillée demande Node `^22.22.3 || ^24.15.0 || >=26.0.0`. L’exemple utilise Node 22.23.5 avec `mise`. Prévoir Chrome pour les tests Karma. [Verrou npm](front/package-lock.json) · [Scripts npm](front/package.json) · [Configuration Karma](front/karma.conf.js)
-
-Depuis la racine du dépôt, créer une copie temporaire et y lancer les commandes Angular.
-
-```bash
-(
-  set -e
-  copie_front=$(mktemp -d /tmp/p6-olympic.XXXXXXXX)
-  cp -R front/. "$copie_front"
-  cd "$copie_front"
-  pwd
-  mise exec node@22.23.5 -- npm ci
-  mise exec node@22.23.5 -- npm test
-  mise exec node@22.23.5 -- npm run build
-  find dist/olympic-games-starter -name index.html
-  mise exec node@22.23.5 -- npm start
-)
-```
-
-Ouvrir `http://localhost:4200` et vérifier que la page affiche les cinq pays du JSON. Karma est configuré pour écrire ses rapports sous `reports/`. Le dossier contenant l’`index.html` compilé est celui dont le contenu devra être servi dans `/app` par Nginx. [Données fournies](front/src/assets/mock/olympic.json) · [Configuration du build](front/angular.json) · [Configuration Nginx](front/nginx/nginx.conf)
+Suivre le [guide Olympic](front/README.md#préparer-une-copie-locale) pour installer les dépendances, lancer les cinq tests avec Chrome, produire le build et démarrer Angular sur le port 4200. La CLI provient du [verrou npm](front/package-lock.json). Le site utilise ses propres données statiques et peut fonctionner sans l’API.
 
 ### 2. Tester Spring Boot, puis vérifier sa connexion à PostgreSQL
 
-Le projet utilise un JDK 21, Spring Boot 4.2.0 et le wrapper Gradle 8.14.8. Gradle génère les interfaces Java à partir d’OpenAPI avant la compilation. Depuis la racine du dépôt, dans un deuxième terminal, extraire les fichiers du starter Java versionnés au commit courant. Gradle télécharge ses dépendances et écrit ses caches dans l’espace temporaire. Les rapports JUnit et le WAR se trouvent dans la copie, sous `$copie_back/back/build/test-results/test/` et `$copie_back/back/build/libs/`. [Build Gradle](back/build.gradle) · [Wrapper](back/gradle/wrapper/gradle-wrapper.properties)
+Suivre le [guide Workshop](back/README.md#préparer-une-copie-locale) jusqu’à la création du WAR. Les deux tests de services fonctionnent sans base. Pour vérifier ensuite l’accès aux données avec `bootRun` ou le WAR, utiliser une base de recette dédiée.
+
+#### Base temporaire pour le lancement natif
+
+Dans le terminal de la copie Java, cette option lance PostgreSQL 17.12 sur le port local 15432. Elle utilise l’image de la [release Workshop 1.0.1](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/releases/tag/workshop-v1.0.1) identifiée par son empreinte. Choisir un port libre avec `export PORT_TEST_DB=15433` si besoin. Le stockage de ce conteneur est temporaire. Le Compose P6 et son volume restent indépendants.
 
 ```bash
-copie_back=$(mktemp -d /tmp/p6-workshops.XXXXXXXX) && (
-  set -e
-  git archive --output="$copie_back/starter.tar" HEAD back
-  tar -xf "$copie_back/starter.tar" -C "$copie_back"
-  cd "$copie_back/back"
-  GRADLE_USER_HOME="$copie_back/gradle-cache" \
-    mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew test bootWar
-)
-```
-
-Les tests de services simulent les repositories. Pour vérifier le trajet HTTP jusqu’à la base, lancer ensuite l’API avec un PostgreSQL de recette. Dans le Compose fourni, l’adresse `db:5432` est interne au réseau des conteneurs. Pour un `bootRun` sur l’hôte, cet exemple démarre une instance temporaire de PostgreSQL 17 sur le port local 15432, avec son propre stockage. Dans le terminal où `copie_back` est définie, choisir un mot de passe pour cet essai.
-
-```bash
-docker build -f docker/workshop/postgres.Dockerfile -t workshop-postgres:17.12 docker/workshop
-read -rs -p 'Mot de passe PostgreSQL de recette : ' SPRING_DATASOURCE_PASSWORD
-printf '\n'
+export SPRING_DATASOURCE_USERNAME=workshops_user
+export SPRING_DATASOURCE_URL="jdbc:postgresql://127.0.0.1:${PORT_TEST_DB:-15432}/workshopsdb"
+repertoire_secret=$(mktemp -d)
+secret_recette="${repertoire_secret:?}/password"
+openssl rand -hex 32 > "$secret_recette"
+chmod 0444 "$secret_recette"
+SPRING_DATASOURCE_PASSWORD=$(cat "$secret_recette")
 export SPRING_DATASOURCE_PASSWORD
-db_recette=$(POSTGRES_PASSWORD="$SPRING_DATASOURCE_PASSWORD" docker run --detach --rm \
-  --publish 127.0.0.1:15432:5432 --env POSTGRES_DB=workshopsdb \
-  --env POSTGRES_USER=workshops_user --env POSTGRES_PASSWORD workshop-postgres:17.12)
-docker exec "$db_recette" pg_isready -h 127.0.0.1 -U workshops_user -d workshopsdb
+db_recette=$(docker run --detach --rm \
+  --publish "127.0.0.1:${PORT_TEST_DB:-15432}:5432" \
+  --tmpfs /var/lib/postgresql/data \
+  --mount "type=bind,src=$secret_recette,dst=/run/secrets/password,readonly" \
+  --env POSTGRES_PASSWORD_FILE=/run/secrets/password \
+  --env POSTGRES_DB=workshopsdb --env POSTGRES_USER=workshops_user \
+  ghcr.io/yann-erwann/p6-automatisez-tests-release-docker/workshop-postgres@sha256:7e52b803760ac6008ce1286fb5a5e9eefe5b72c7ca41da0a4df2e8d771479165)
+for essai in {1..30}; do
+  docker exec "${db_recette:?}" pg_isready -h 127.0.0.1 -U workshops_user -d workshopsdb && break
+  sleep 1
+done
 ```
 
-Relancer `pg_isready` jusqu’à lire `accepting connections`, puis démarrer l’API. Pour utiliser une base de recette existante, fournir son URL, son utilisateur et son mot de passe via `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` et `SPRING_DATASOURCE_PASSWORD`. [Configuration de la connexion](back/src/main/resources/application.properties)
+Attendre le message `accepting connections`, puis reprendre le [lancement de Workshop](back/README.md#démarrer-avec-postgresql) en conservant ces variables. Une base temporaire neuve peut renvoyer `[]`. Le jeu d’ateliers initial est chargé par le Compose P6.
+
+Après avoir arrêté l’API, arrêter uniquement le conteneur temporaire de ce terminal. Cette opération efface ses données de test.
 
 ```bash
-(
-  set -e
-  cd "${copie_back:?}/back"
-  SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/workshopsdb \
-    SPRING_DATASOURCE_USERNAME=workshops_user \
-    GRADLE_USER_HOME="$copie_back/gradle-cache" \
-    mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew bootRun
-)
+docker stop "${db_recette:?}"
+unset SPRING_DATASOURCE_PASSWORD SPRING_DATASOURCE_URL SPRING_DATASOURCE_USERNAME
+rm -- "${secret_recette:?}"
+rmdir "${repertoire_secret:?}"
 ```
-
-Dans un autre terminal, `curl -i http://localhost:8080/api/workshops` doit renvoyer **HTTP 200** et un tableau JSON, éventuellement vide. Après l’essai sur la base temporaire, interrompre `bootRun` avec Ctrl+C, arrêter son conteneur avec `docker stop "$db_recette"` et exécuter `unset SPRING_DATASOURCE_PASSWORD` dans le terminal d’origine. [Contrat de l’API](back/src/main/resources/specs/openapi.yaml)
 
 ## Passer du poste local à la livraison
 
@@ -178,13 +155,13 @@ docker build -f docker/olympic/Dockerfile -t olympic-games:0.1.3 front/
 docker build -f docker/workshop/Dockerfile -t workshop-organizer:0.2.4 back/
 ```
 
-Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu de `dist/olympic-games-starter/browser/` sur le port 80 avec la configuration du starter. Pour vérifier le site, lancer la commande suivante, ouvrir `http://127.0.0.1:8081` et retrouver les cinq pays. Ctrl+C arrête le conteneur. [Dockerfile Angular](docker/olympic/Dockerfile) · [Configuration Nginx](front/nginx/nginx.conf)
+Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu de `dist/olympic-games-starter/browser/` sur le port 80 avec la configuration du starter. Pour vérifier le site, choisir un port libre (ici 8081) et lancer la commande suivante. Ouvrir `http://127.0.0.1:8081` sur ce port et retrouver les cinq pays. Ctrl+C arrête le conteneur. [Dockerfile Angular](docker/olympic/Dockerfile) · [Configuration Nginx](front/nginx/nginx.conf)
 
 ```bash
 docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
 ```
 
-Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Pour utiliser cette image avec le Compose historique du starter, lui ajouter le tag attendu avec `docker tag workshop-organizer:0.2.4 workshop-organizer:latest`. [Dockerfile Java](docker/workshop/Dockerfile) · [Compose du starter](back/docker-compose.yml)
+Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Le [Compose Workshop](docker/workshop/docker-compose.yml) démarre cette image avec PostgreSQL. [Dockerfile Java](docker/workshop/Dockerfile)
 
 ### Inventorier et scanner les images
 

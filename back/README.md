@@ -1,101 +1,82 @@
 # Workshop Organizer Web API
 
-Welcome to the Workshop Organizer Web API! This application is designed to facilitate workshops open to the public. Whether you’re organizing coding bootcamps, art classes, or any other type of workshop, this API will help manage registrations, schedules, and resources.
+Workshop permet de créer et de consulter des ateliers et des notions dans PostgreSQL. L’API fonctionne indépendamment du site Olympic.
 
-## Table of Contents
+## Environnement
 
-1. Context
-2. Technical Overview
-3. Building and Running
-4. Testing
-5. Packaging
-6. Publishing to GitLab Registry
+| Composant | Version utilisée | Référence |
+| --- | --- | --- |
+| Java | JDK 21 pour compiler, JRE 21 dans l’image finale | [Dockerfile Workshop](../docker/workshop/Dockerfile) |
+| Spring Boot | 4.2.0 avec Spring MVC et Spring Data JPA | [Build Gradle](build.gradle) |
+| Gradle | 8.14.8 via le wrapper du projet | [Propriétés du wrapper](gradle/wrapper/gradle-wrapper.properties) |
+| OpenAPI Generator | 7.28.0 | [Spécification de génération](src/main/resources/specs/openapi.yaml) |
+| PostgreSQL | 17.12 dans le Compose P6, pilote JDBC 42.7.15 | [Compose Workshop](../docker/workshop/docker-compose.yml) |
 
-## Context
+Le WAR exécutable inclut Tomcat. Le wrapper fournit Gradle. Pour lancer directement les services conteneurisés, suivre la [procédure Workshop](../README.md#workshop) depuis la racine du dépôt.
 
-Workshops play a crucial role in fostering learning and collaboration. Our application aims to streamline the workshop organization process, making it easier for organizers to manage participants, sessions, and materials. Whether you're a seasoned workshop host or just starting out, this API has got you covered!
+## Préparer une copie locale
 
-## Technical Overview
-
-- **Java Development Kit (JDK):** We use **JDK 21**, tested with **Adoptium**, to power our application.
-- **Database:** Our backend relies on a **PostgreSQL 13** database for data storage.
-- **Build Tool:** We leverage **Gradle 8.7** for managing dependencies and building the project.
-- **Spring Boot:** Our application is based on **Spring Boot 3.2.4**, which provides a robust framework for creating RESTful APIs.
-- **Application Server:** Our application can run on Tomcat server that require version 10.1.24.
-
-## Building and Running
-
-Run the commands below from `back/`. Use JDK 21 for local builds. Both the local API and Docker Compose read the database password from the environment. In Bash, enter it at the prompt so its value stays out of shell history.
+Depuis la **racine du dépôt**, dans Bash, copier les fichiers suivis par Git avec leur contenu actuel. Les anciens builds, caches et fichiers Java générés ignorés par Git restent hors de la copie. Conserver ce terminal pour la suite.
 
 ```bash
-IFS= read -r -s -p 'PostgreSQL password: ' SPRING_DATASOURCE_PASSWORD
+copie_back=$(mktemp -d /tmp/p6-workshops.XXXXXXXX) &&
+  (set -o pipefail; git ls-files -z -- back/ | tar -cf - --null -T - | tar -xf - -C "$copie_back") &&
+  cd "$copie_back/back" &&
+  pwd
+```
+
+## Compiler, tester et préparer le WAR
+
+Vérifier que le chemin affiché commence par `/tmp/p6-workshops.`. Le premier lancement télécharge Gradle et ses dépendances. Les deux tests de services utilisent des repositories simulés et fonctionnent sans PostgreSQL.
+
+```bash
+export GRADLE_USER_HOME="${copie_back:?}/gradle-cache"
+mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew clean compileJava test bootWar
+ls build/test-results/test/*.xml build/libs/*.war
+```
+
+La tâche `openApiGenerate` génère les interfaces et modèles Java avant la compilation. Les rapports JUnit se trouvent dans `build/test-results/test/` et le WAR dans `build/libs/workshop-organizer-<version>.war`. Le [lanceur commun](../README.md#exécuter-les-tests-en-local-avec-le-lanceur-commun) collecte ses propres copies des XML sous `.artifacts/test-results/spring-boot/`.
+
+## Démarrer avec PostgreSQL
+
+Utiliser une **base de recette isolée**. La [configuration native](src/main/resources/application.properties) utilise le mode Hibernate `update`, qui peut modifier le schéma. Avec une base neuve, le rôle de test doit pouvoir créer les tables. Le [guide racine](../README.md#2-tester-spring-boot-puis-vérifier-sa-connexion-à-postgresql) propose une base temporaire sur le port 15432.
+
+Si vous avez déjà préparé une base de recette sur le port 5432, définir les variables suivantes dans le terminal de la copie. Adapter le port, la base et le rôle à votre instance. Si vous avez choisi la base temporaire du guide racine, garder ses variables de connexion et passer directement au lancement.
+
+```bash
+export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:5432/workshopsdb
+export SPRING_DATASOURCE_USERNAME=workshops_user
+read -rs -p 'Mot de passe PostgreSQL de recette : ' SPRING_DATASOURCE_PASSWORD
 printf '\n'
 export SPRING_DATASOURCE_PASSWORD
 ```
 
-### Run with Gradle
-
-Start PostgreSQL with the database `workshopsdb` and the role `workshops_user` available on `localhost:5432`. Enter the password for that role. Then compile and launch the API with the Gradle wrapper, or start the application class from an IDE with the same environment.
+Choisir un port HTTP libre si 8080 est déjà occupé. Démarrer avec Gradle, puis arrêter le serveur avec Ctrl+C.
 
 ```bash
-bash gradlew clean compileJava
-bash gradlew bootRun
+export SERVER_ADDRESS=127.0.0.1
+export SERVER_PORT=8080
+mise exec java@temurin-21.0.13.1+2.0.LTS -- bash gradlew bootRun
 ```
 
-### Run with Docker Compose
-
-The supplied Compose file expects the application image `workshop-organizer` to have been built or loaded locally. With that image available and the password exported, start PostgreSQL and the API.
+Pour tester le WAR dans le même terminal, conserver les variables précédentes et lancer le fichier produit par `bootWar` après avoir arrêté `bootRun`.
 
 ```bash
-docker compose -f docker-compose.yml config --quiet
-docker compose -f docker-compose.yml up -d
+mise exec java@temurin-21.0.13.1+2.0.LTS -- java -jar build/libs/workshop-organizer-*.war
 ```
 
-Compose passes the same password to Spring and to PostgreSQL for initial database setup. For an existing database, supply the role’s current password. Once the API is ready, `curl -i http://localhost:8080/api/workshops` should return HTTP 200.
-
-## Configuration
-
-| Environment variable | Purpose |
-| --- | --- |
-| `SPRING_DATASOURCE_URL` | JDBC URL. Local runs default to `jdbc:postgresql://localhost:5432/workshopsdb`. Compose uses the `db` service hostname. |
-| `SPRING_DATASOURCE_USERNAME` | Database role. The default is `workshops_user`. |
-| `SPRING_DATASOURCE_PASSWORD` | Password for the database role. Supply it when running Spring locally. Compose requires a nonempty value. |
-
-## Testing
-
-We take testing seriously! To verify the correctness of our application, run the following command:
+Dans un autre terminal, vérifier le port choisi. Cette lecture doit retourner HTTP 200 et un tableau JSON. Une base vide peut retourner `[]`.
 
 ```bash
-bash gradlew clean test
+curl -i http://127.0.0.1:8080/api/workshops
 ```
 
-During execution junit reports are generated in the `build/test-results/test` folder.
+Après l’essai, arrêter le processus avec Ctrl+C et exécuter `unset SPRING_DATASOURCE_PASSWORD`. Si vous avez lancé la base temporaire, suivre aussi l’étape d’arrêt du guide racine.
 
-## Packaging
+## Docker et livraison
 
-When you’re ready to package the application for deployment, create a deployable WAR file:
+Le [Compose P6](../docker/workshop/docker-compose.yml) lance `app` et `db`. PostgreSQL reste sur le réseau interne à l’adresse `db:5432`. Les mots de passe proviennent de deux fichiers privés. Une sonde SQL conditionne le démarrage de l’API, puis Hibernate valide le schéma initialisé par PostgreSQL. Le fichier `back/docker-compose.yml` appartient au starter historique et utilise une configuration différente.
 
-```bash
-bash gradlew bootWar
-```
+La page [Swagger UI](http://127.0.0.1:8080/) du Compose P6 charge le [contrat de recette](../docker/workshop/openapi.yaml). Le serveur lancé hors Compose sert la [spécification de génération](src/main/resources/specs/openapi.yaml). Les créations renvoient actuellement HTTP 200, alors que la spécification de génération annonce 201.
 
-The generated war file can be used with many application servers such as Tomcat, Wildfly...
-
-## Publishing to GitLab Registry
-
-To publish your application to a GitLab registry, follow these steps:
-
-1. Set up your GitLab project.
-2. Ensure you have the following environment variables configured:
-
-   - GITLAB_PROJECT_ID: The ID of your GitLab project.
-   - GITLAB_TOKEN_NAME: The name of the GitLab access token.
-   - GITLAB_TOKEN: Your GitLab access token.
-
-3. Execute the following command to publish your application:
-   ```bash
-   bash gradlew publish
-   ```
-   Remember to replace placeholders with actual values specific to your project.
-
-Feel free to enhance this README with additional details, such as API endpoints, security considerations, and deployment instructions. Happy organizing! 🚀
+GitHub Actions publie les images `workshop-organizer` et `workshop-postgres` sur GHCR. Les [releases Workshop](../README.md#produire-les-releases-sémantiques) utilisent les tags `workshop-v<version>`. La publication Maven GitLab déclarée dans Gradle reste indépendante de cette livraison.
