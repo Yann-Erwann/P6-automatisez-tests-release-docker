@@ -1,3 +1,12 @@
+import com.sun.source.tree.IdentifierTree
+import com.sun.source.util.TreePath
+import com.sun.source.util.TreePathScanner
+import com.sun.source.util.Trees
+import javax.lang.model.element.TypeElement
+import javax.tools.Diagnostic
+import javax.tools.DiagnosticCollector
+import javax.tools.ToolProvider
+
 plugins {
 	id 'org.openapi.generator' version '7.28.0'
 	id 'org.springframework.boot' version '4.2.0'
@@ -16,11 +25,13 @@ repositories {
 	mavenCentral()
 }
 
+def generatedJava = layout.projectDirectory.dir('src/main/java-generated')
+
 sourceSets {
 	main {
 		java {
 			srcDirs 'src/main/java'
-			srcDirs 'src/main/java-generated'
+			srcDir generatedJava
 		}
 	}
 }
@@ -53,7 +64,13 @@ openApiGenerate {
 	inputSpec = "$rootDir/src/main/resources/specs/openapi.yaml".toString()
 	apiPackage = "fr.oc.devops.backend"
 	modelPackage = "fr.oc.devops.backend.models"
+	outputDir.set(generatedJava)
+	globalProperties = [apis: '', models: '']
 	configOptions = [
+			useJspecify: 'true',
+			generateJsonIncludeAnnotations: 'false',
+			generateJsonSetterNullsAnnotations: 'false',
+			hideGenerationTimestamp: 'true',
 			dateLibrary: "java8",
 			interfaceOnly: "true",
 			skipDefaultInterface: "true",
@@ -61,8 +78,59 @@ openApiGenerate {
 			useJackson3: "true",
 			library: 'spring-boot',
 			openApiNullable: 'true',
-			sourceFolder: "../../../src/main/java-generated".toString()
+			sourceFolder: '.'
 	]
+}
+
+// The Spring templates include imports for optional features even when unused.
+// Ask javac which types the generated declarations reference, including annotations.
+class ImportUsage extends TreePathScanner<Void, Void> {
+	Trees trees
+	String packageName
+	Set<String> declared
+	Set<String> used = []
+
+	@Override
+	Void visitIdentifier(IdentifierTree node, Void context) {
+		def type = trees.getElement(currentPath)
+		if (type instanceof TypeElement && type.enclosingElement.toString() != packageName) {
+			def name = type.qualifiedName.toString()
+			used.add(declared.contains(name) ? name : type.enclosingElement.toString() + '.*')
+		}
+		return null
+	}
+}
+
+tasks.named('openApiGenerate') {
+	def libraries = configurations.compileClasspath
+	def generated = generatedJava.asFileTree.matching { include '**/*.java' }
+	inputs.files(libraries).withNormalizer(ClasspathNormalizer)
+	doLast {
+		workerExecutor.await()
+		def compiler = ToolProvider.systemJavaCompiler
+		compiler.getStandardFileManager(null, null, null).withCloseable { files ->
+			def options = ['-proc:none', '-classpath', libraries.asPath]
+			def sources = files.getJavaFileObjectsFromFiles(generated.files)
+			def diagnostics = new DiagnosticCollector()
+			def analysis = compiler.getTask(null, files, diagnostics, options, null, sources)
+			def units = analysis.parse().toList()
+			analysis.analyze()
+			def errors = diagnostics.diagnostics.findAll { it.kind == Diagnostic.Kind.ERROR }
+			if (errors) {
+				throw new GradleException(errors.join('\n'))
+			}
+			units.each { unit ->
+				def imports = unit.imports.findAll { !it.static }*.qualifiedIdentifier*.toString() as Set
+				def usage = new ImportUsage(trees: Trees.instance(analysis),
+						packageName: unit.packageName.toString(), declared: imports)
+				unit.typeDecls.each { usage.scan(TreePath.getPath(unit, it), null) }
+				def unused = (imports - usage.used).collect { "import $it;".toString() }
+				def source = new File(unit.sourceFile.toUri())
+				def lines = source.readLines('UTF-8').findAll { !unused.contains(it) }
+				source.setText(lines.join('\n') + '\n', 'UTF-8')
+			}
+		}
+	}
 }
 
 compileJava.dependsOn tasks.openApiGenerate
@@ -86,8 +154,8 @@ publishing {
     }
     repositories {
 		maven {
-			url "https://gitlab.com/api/v4/projects/$System.env.GITLAB_PROJECT_ID/packages/maven"
-			name "GitLab"
+			url = "https://gitlab.com/api/v4/projects/$System.env.GITLAB_PROJECT_ID/packages/maven"
+			name = "GitLab"
 			credentials(HttpHeaderCredentials) {
 				name = System.getenv("GITLAB_TOKEN_NAME")
 				value = System.getenv("GITLAB_TOKEN")

@@ -4,7 +4,6 @@ import fr.oc.devops.backend.models.Workshop;
 import fr.oc.devops.backend.models.WorkshopModel;
 import fr.oc.devops.backend.repositories.WorkshopRepository;
 import org.modelmapper.ModelMapper;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
@@ -15,11 +14,13 @@ import java.util.stream.StreamSupport;
 @Service
 public class WorkshopService {
 
-    @Autowired
-    private WorkshopRepository workshopRepository;
+    private final WorkshopRepository workshopRepository;
+    private final ModelMapper mapper;
 
-    @Autowired
-    private ModelMapper mapper;
+    public WorkshopService(WorkshopRepository workshopRepository, ModelMapper mapper) {
+        this.workshopRepository = workshopRepository;
+        this.mapper = mapper;
+    }
 
     public Workshop create(Workshop workshop) {
 
