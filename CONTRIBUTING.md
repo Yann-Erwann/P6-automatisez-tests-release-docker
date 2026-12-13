@@ -33,8 +33,10 @@ ne requiert aucune installation npm.
 mise exec node@22.23.5 -- node .github/scripts/release/check-starters.mjs
 ```
 
-Le [contrôle](.github/scripts/release/check-starters.mjs) reconnaît les deux
-README approuvés par leurs empreintes SHA-256. Dans les manifestes, seuls
+Le [contrôle](.github/scripts/release/check-starters.mjs) vérifie les empreintes
+SHA-256 des deux README et des trois Deployments Kubernetes approuvés le
+13 décembre 2026 pour les ressources et les droits des conteneurs. Les Services
+et le Secret fournis conservent leur contenu d’origine. Dans les manifestes, seuls
 les changements de version stable `x.y.z` sont autorisés pour la livraison.
 Pour Olympic, la version de `front/package.json` doit correspondre aux champs
 `version` et `packages[""].version` de `front/package-lock.json`. Workshop

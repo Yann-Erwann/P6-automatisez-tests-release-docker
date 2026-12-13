@@ -46,7 +46,13 @@ Le 10 décembre 2026, une dérogation temporaire à `DS-0002` permettait à Post
 
 L’administrateur doit vérifier les propriétaires d’une sauvegarde physique avant de la remettre en service. En recette locale isolée, un atelier et sa notion ont été relus après remplacement sur le volume existant, puis après restauration logique sur un volume neuf. Le compte du serveur en PID 1 porte l’UID 70. Son répertoire de données appartient à `70:70` en mode `0700`. Aucun changement automatique de propriétaire n’est appliqué aux volumes.
 
-Les trois modèles Kubernetes des starters suivent la politique IaC commune. Leur validation utilise les contextes de sécurité et les montages attendus pour chaque conteneur. Ils restent des modèles de déploiement à renseigner. La cible utilisée dans les recettes du P6 est Docker Compose.
+## Modèles Kubernetes
+
+Les trois Deployments fixent les demandes et limites de CPU et de mémoire et utilisent l’identité `10001:10001`. Valider ces valeurs en charge avant emploi. Les images et les secrets restent à renseigner. Les recettes du P6 utilisent Docker Compose.
+
+Pour Olympic, exécuter `kubectl kustomize .` depuis la racine pour rendre ensemble le Deployment et le Service dans `p6-olympic`. Le [rendu Kustomize](../kustomization.yaml) conserve le port public 80 et cible le port nommé `http` du Pod. Nginx écoute sur 8080 sans modification du noyau. Appliquer le Service d’origine seul laisserait une cible incorrecte sur le port 80.
+
+Pour Workshop, placer les Services, le Secret et le volume persistant dans `p6-workshop`. Prévoir une image PostgreSQL compatible avec cette identité et un volume distinct dont le répertoire de données appartient à `10001:10001` en mode `0700` ou `0750`. Conserver le volume Compose sous son propriétaire `70:70`.
 
 ## Vérification
 

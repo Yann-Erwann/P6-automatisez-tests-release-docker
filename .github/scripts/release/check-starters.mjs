@@ -13,7 +13,10 @@ const npmHashes = {
   'front/package.json': '199b7c9798429ec94e638ae62dd9be3c9dc8aa497d870da50a087c09c1c5bc93',
   'front/package-lock.json': '3c86e72f5f335cbd8455e38b93f5a74c8dbfd9d4b79c86f6bb411cdf9b615a4d'
 };
-const readmes = {
+const approvedFiles = {
+  'front/k8s/deployment-app.yaml': '429412bbdf9f4220b1736feecd35f7101e51f26484dd80b41cb9d3ce9a44c16f',
+  'back/k8s/deployment-app.yaml': 'ef50c38dbd22ced81eb05ca1c31afb3e8f222ccc2af5e4278c2d555a6f77c8e8',
+  'back/k8s/deployment-db.yaml': '6bbb815b88a230e221bca8b787629b20c8954f6d6b48e0be88ae9998f7d7eaf8',
   'front/README.md': '2cc701d0b8f6060c42d4f7a17a7e70f3a37bd22d3e7e9250f0ab59d1722f09c4',
   'back/README.md': '3c9306e38c9ade1fcf0df4b2ae42e7d0ae2c8feecb717b3f35e793098b128a82'
 };
@@ -33,10 +36,13 @@ function checkStarters() {
   for (let i = 0; i < changes.length - 1; i += 2) {
     const [before, after] = changes[i].slice(1).split(' ');
     const file = changes[i + 1];
-    if (before === after && files.includes(file)) continue;
-    if (before === after && Object.hasOwn(readmes, file)
-        && createHash('sha256').update(staged(file)).digest('hex') === readmes[file]) continue;
+    if (before === after && (files.includes(file) || Object.hasOwn(approvedFiles, file))) continue;
     throw new Error(`Modification interdite dans l’index pour ${file}.`);
+  }
+  for (const [file, hash] of Object.entries(approvedFiles)) {
+    if (createHash('sha256').update(staged(file)).digest('hex') !== hash) {
+      throw new Error(`Empreinte non approuvée pour ${file}.`);
+    }
   }
 
   const versions = {
