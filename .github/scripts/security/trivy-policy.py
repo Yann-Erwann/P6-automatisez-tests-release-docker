@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 directory = Path(os.environ['RUNNER_TEMP']) / 'reports'
@@ -11,24 +11,13 @@ if os.environ['CHECK'] == 'secrets':
     count = sum(len(target.get('Secrets', [])) for target in report['Results'])
     outcome = {'policy': 'secrets détectés', 'detected': count, 'excepted': 0, 'blocked': count}
 elif os.environ['CHECK'] == 'infrastructure':
-    today = datetime.now(timezone.utc).date()
-    exception = json.loads(Path('.github/config/trivy/postgres-bootstrap.json').read_text())
-    start = date.fromisoformat(exception['validFromUTC'])
-    expiry = date.fromisoformat(exception['expiresExclusiveUTC'])
-    exception['active'] = start <= today < expiry
-    detected = excepted = 0
-    for target in report['Results']:
-        for finding in target.get('Misconfigurations', []):
-            if finding['Status'] != 'FAIL' or finding['Severity'] not in ('HIGH', 'CRITICAL'):
-                continue
-            detected += 1
-            if (exception['active'] and excepted < exception['maxOccurrences']
-                    and target['Class'] == 'config' and target['Type'] == 'dockerfile'
-                    and target['Target'] == exception['path'] and finding['ID'] == exception['rule']
-                    and finding['Severity'] == exception['severity']):
-                excepted += 1
-    outcome = {'policy': 'IaC HIGH/CRITICAL', 'evaluatedAtUTC': str(today), 'exception': exception,
-               'detected': detected, 'excepted': excepted, 'blocked': detected - excepted}
+    detected = sum(
+        finding['Status'] == 'FAIL' and finding['Severity'] in ('HIGH', 'CRITICAL')
+        for target in report['Results']
+        for finding in target.get('Misconfigurations', [])
+    )
+    outcome = {'policy': 'IaC HIGH/CRITICAL', 'evaluatedAtUTC': str(datetime.now(timezone.utc).date()),
+               'detected': detected, 'excepted': 0, 'blocked': detected}
 else:
     raise SystemExit('Contrôle Trivy inconnu.')
 (directory / 'policy.json').write_text(json.dumps(outcome, ensure_ascii=False) + '\n')

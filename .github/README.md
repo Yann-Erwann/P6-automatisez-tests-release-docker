@@ -19,7 +19,7 @@ Ce dépôt industrialise Olympic Participation Tracker (Angular et Nginx) et Wor
 | Déclencher le pipeline ou modifier le contrôle **Autoriser la publication** | [ci.yml](workflows/ci.yml) |
 | Valider le pipeline lui-même | [ci-validation.yml](workflows/ci-validation.yml) · [Configuration d’actionlint](actionlint.yaml) |
 | Exécuter les tests applicatifs et qualifier les images | [Tests et JUnit](workflows/reusable-tests.yml) · [Construction et recette](workflows/reusable-container.yml) · [Actions composites](actions/) |
-| Modifier un contrôle ou ses paramètres | [Analyses des sources](workflows/reusable-security.yml) · [DAST passif](workflows/reusable-dast.yml) · [Envoi des rapports](workflows/reusable-security-reports.yml) · [Surcharges Compose DAST et exception Trivy](config/) |
+| Modifier un contrôle ou ses paramètres | [Analyses des sources](workflows/reusable-security.yml) · [DAST passif](workflows/reusable-dast.yml) · [Envoi des rapports](workflows/reusable-security-reports.yml) · [Surcharges Compose DAST et configuration Trivy](config/) |
 | Livrer les candidates qualifiées | [Distribution par application](workflows/cd.yml) · [Publication GHCR, attestations et release](workflows/reusable-release.yml) |
 | Suivre ce qui a été livré | [Bilan de l’exécution](workflows/reusable-summary.yml) · [Réanalyse périodique des images publiées](workflows/security-scheduled.yml) |
 
