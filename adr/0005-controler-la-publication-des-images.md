@@ -20,6 +20,14 @@ La publication exige un push qualifié sur la branche par défaut. La recette ap
 
 La règle GitHub de `main` exige une pull request à jour et la réussite du contrôle **Autoriser la publication** émis par GitHub Actions. Elle s’applique aussi aux administrateurs. Au 10 décembre 2026, le nombre d’approbations humaines obligatoires est de zéro, y compris pour une PR générée avec un LLM. [Règle de branche](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/rules/29189663)
 
+## Vulnérabilités dont l’exploitation est connue
+
+Le 13 décembre 2026, pour PROD-001 et PROD-005, le contrôle local ajoute le [catalogue KEV de la CISA](https://github.com/cisagov/kev-data) aux seuils de gravité. Un seuil seul peut laisser passer une CVE modérée déjà exploitée. Bloquer chaque note confondrait les recommandations de configuration et les vulnérabilités de paquets. Le choix retenu bloque toute CVE du catalogue dans les résultats OSV et les images Trivy, sans retirer les autres contrôles.
+
+La comparaison s’effectue sur le runner. Seul le catalogue public est téléchargé. Le rapport conserve sa provenance, sa date et son empreinte. Une indisponibilité des deux sources empêche de qualifier un rapport contenant des CVE. Le responsable de la livraison doit examiner l’exposition des composants restants et les avis sans CVE.
+
+Les [tests de politique](../.github/tests/unit/kev.bats) couvrent le refus sur PostgreSQL, les alias OSV, les seuils existants et un catalogue incomplet. Le rejeu local des rapports du [push sur main du 12 décembre](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/49040015822) donne 40 CVE distinctes et aucune correspondance avec l’édition du 11 décembre. Le nouveau contrôle reste à confirmer sur GitHub en PR, sur un push puis lors de la surveillance.
+
 ## Faux positif Gitleaks dans le manifeste Kubernetes
 
 Le 10 décembre 2026, le responsable du dépôt a classé comme faux positif l’occurrence `kubernetes-secret-yaml` de `back/k8s/secret.yaml`, ligne 3. Dans le commit qui introduit ce manifeste, `data` contient une seule clé, `username`, dont la valeur décodée est le nom de compte `postgres`. Ce commit porte l’identifiant `00ebc3a` dans l’historique local et `85ca57ab` sur GitHub.

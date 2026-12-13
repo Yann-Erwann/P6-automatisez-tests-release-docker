@@ -128,16 +128,19 @@ runs:
         set -euo pipefail
         reports=("$REPORTS/$APP.trivy.json")
         if [[ "$APP" == spring-boot ]]; then reports+=("$REPORTS/postgres.trivy.json"); fi
-        jq -n '[inputs |
-          (input_filename | split("/") | last | rtrimstr(".trivy.json")) as $image |
+        python3 .github/scripts/security/kev.py "${reports[@]}" > "$REPORTS/kev.json"
+        jq -n --slurpfile kev "$REPORTS/kev.json" '[inputs |
+          (input_filename | split("/") | last) as $file |
+          ($kev[0].reports[$file].matches // error("Contrôle KEV manquant")) as $matches |
           [.Results[]?.Vulnerabilities[]?.Severity] |
-          {image:$image, high:map(select(. == "HIGH"))|length, critical:map(select(. == "CRITICAL"))|length}] |
-          {images:., high:map(.high)|add, critical:map(.critical)|add} |
-          .eligible = (.high + .critical == 0)' "${reports[@]}" > "$REPORTS/eligibility.json"
+          {image:($file | rtrimstr(".trivy.json")), kev:($matches | length),
+           high:map(select(. == "HIGH"))|length, critical:map(select(. == "CRITICAL"))|length}] |
+          {images:., high:map(.high)|add, critical:map(.critical)|add, kev:map(.kev)|add} |
+          .eligible = (.high + .critical + .kev == 0)' "${reports[@]}" > "$REPORTS/eligibility.json"
         {
           printf '### Analyse des images de %s\n\n' "$APP"
-          printf '| Image | Élevées | Critiques |\n| --- | ---: | ---: |\n'
-          jq -r '.images[] | "| \(.image) | \(.high) | \(.critical) |"' "$REPORTS/eligibility.json"
+          printf '| Image | Élevées | Critiques | CVE du KEV |\n| --- | ---: | ---: | ---: |\n'
+          jq -r '.images[] | "| \(.image) | \(.high) | \(.critical) | \(.kev) |"' "$REPORTS/eligibility.json"
         } >> "$GITHUB_STEP_SUMMARY"
         printf 'eligible=%s\n' "$(jq -r '.eligible' "$REPORTS/eligibility.json")" >> "$GITHUB_OUTPUT"
 
