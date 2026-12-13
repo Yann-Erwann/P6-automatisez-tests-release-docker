@@ -2,6 +2,10 @@
 
 Ce dépôt industrialise Olympic Participation Tracker (Angular et Nginx) et Workshop Organizer (Spring Boot et PostgreSQL). Pour démarrer les applications avec Docker, exécuter leurs tests ou contrôler une image sur GHCR, consulter le [guide du projet](../README.md).
 
+![Graphe complet du workflow GitHub Actions en mode sombre, des tests Angular et Spring Boot aux contrôles de sécurité, à la publication des images et aux releases.](assets/workflow-ci-66.png)
+
+*[Agrandir le graphe](assets/workflow-ci-66.png) · Les 34 jobs de [l’exécution nº 66](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/49049939061) ont réussi le 13 décembre 2026 sur `main` (commit `7978dde0`).*
+
 ## Organisation de `.github/`
 
 | Répertoire | Contenu |

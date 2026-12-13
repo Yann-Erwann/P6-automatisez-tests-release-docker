@@ -222,7 +222,13 @@ Sur chaque push et chaque PR, **Tests** exécute les suites Angular et Spring Bo
 | `Tests / spring-boot` | `bash gradlew --no-daemon --no-build-cache test` avec Temurin 21 | `back/build.gradle`, `back/settings.gradle` et les propriétés du wrapper |
 | `Validation CI / Moteur de release` | `npm ci --ignore-scripts --no-audit --no-fund` puis `npm test` avec Node.js 26.15.0 | `.github/scripts/release/package-lock.json` |
 
-Dans **Actions → Tests**, le graphe affiche le statut de chaque suite dès sa fin. Le [bilan final](.github/workflows/reusable-summary.yml) regroupe les tableaux **Tests**, **Validation de la CI**, **Sécurité**, **Images GHCR** et **Releases sémantiques** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
+Dans **Actions → Tests**, ouvrir une exécution et sélectionner **Summary** pour afficher le graphe du workflow. Dans le groupe **Tests**, cliquer sur **Show all jobs** pour voir le statut de chaque suite.
+
+![Graphe complet du workflow GitHub Actions en mode sombre, des tests Angular et Spring Boot aux contrôles de sécurité, à la publication des images et aux releases.](.github/assets/workflow-ci-66.png)
+
+*[Agrandir le graphe](.github/assets/workflow-ci-66.png) · Lors de [l’exécution nº 66](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/49049939061) du 13 décembre 2026 sur `main` (`7978dde0`), les 5 tests Angular et les 2 tests Spring Boot ont réussi.*
+
+Le [bilan final](.github/workflows/reusable-summary.yml) regroupe les tableaux **Tests**, **Validation de la CI**, **Sécurité**, **Images GHCR** et **Releases sémantiques** dans le résumé de l’exécution. Le premier indique les tests réussis, échoués et ignorés par application. Les erreurs d’exécution d’un test comptent parmi les échecs. Si la suite ne produit aucun rapport exploitable, sa ligne indique « rapport indisponible ».
 
 Pour retrouver le détail d’un test, télécharger l’artefact `junit-<application>-<sha>-<tentative>` de la même exécution. Sur une pull request, le SHA correspond à la fusion de test avec la branche cible. Pour vérifier le cache, retrouver la même clé lors de deux exécutions successives sur la même branche et consulter l’étape de préparation de Node.js ou du JDK. [Artefacts GitHub Actions](https://docs.github.com/en/actions/concepts/workflows-and-actions/workflow-artifacts)
 
