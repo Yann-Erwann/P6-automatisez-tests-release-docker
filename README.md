@@ -161,7 +161,7 @@ Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu
 docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
 ```
 
-Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Le [Compose Workshop](docker/workshop/docker-compose.yml) démarre cette image avec PostgreSQL. [Dockerfile Java](docker/workshop/Dockerfile)
+Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Le [Compose Workshop](docker/workshop/docker-compose.yml) démarre cette image avec PostgreSQL. Le [Dockerfile Java](docker/workshop/Dockerfile) utilise Temurin 21 Alpine pour l’exécution locale et la [candidate de la CI](.github/README.md#construire-workshop-sur-alpine-en-ci).
 
 ### Inventorier et scanner les images
 

@@ -27,6 +27,14 @@ Les suites Angular et Spring Boot se trouvent dans `front/` et `back/`. Le lance
 
 Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie les images du dernier push réussi sur la branche par défaut. Il retrouve le signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
 
+## Construire Workshop sur Alpine en CI
+
+Pour Workshop, [build-candidate.sh](scripts/build/build-candidate.sh) utilise le [Dockerfile de l’API](../docker/workshop/Dockerfile) avec les mêmes exclusions que Compose. Le premier étage compile le WAR avec le JDK Temurin 21. Le second le copie dans une JRE Temurin 21 Alpine identifiée par son empreinte. Il met à jour les paquets Alpine, installe `curl` pour la sonde HTTP et démarre Java sous `10001:10001`.
+
+Pour contrôler le résultat de la CI, ouvrir `spring-boot.trivy.json` dans l’artefact `image-spring-boot-…`. Le [job de qualification](workflows/reusable-container.yml) exige qu’Alpine et le paquet `curl` figurent dans le rapport de l’API. Le [scan](actions/scan-image/action.yml) vérifie aussi la présence des JAR dans le WAR. La recette HTTP doit créer et relire un atelier avec PostgreSQL. [Décision et limites](../adr/0003-qualifier-les-images-avant-publication.md#image-dexécution-workshop-en-ci)
+
+Après le chargement dans Docker, le build et la recette ZAP [contrôlent l’empreinte de configuration](scripts/build/check-loaded-image.sh). Si le moteur renvoie une autre empreinte dans `.Id`, le script lit la référence de configuration de l’unique image `linux/amd64` exportée par Docker. Une référence absente, ambiguë ou différente bloque le job.
+
 ## Synchroniser les versions dans la PR
 
 Le job **Moteur de release** vérifie les PR et les push sur la branche par défaut. Le [calcul des versions](scripts/release/sync-versions.mjs) relit les objets Git de `HEAD` avec l’historique complet et les tags. Il applique à chaque application le même analyseur de commits que la publication. Une application sans changement publiable garde sa version stable.

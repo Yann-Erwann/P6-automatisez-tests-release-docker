@@ -26,17 +26,12 @@ for delay in 30 60 0; do
 done
 SH
 
-FROM eclipse-temurin:21-jre-noble@sha256:d8c4be3c3bfbb003cf84ce7ad32dd73533cee8f21bd8a0a1f9a38eaddcdfd443
-RUN apt-get update --error-on=any \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --only-upgrade --no-install-recommends \
-         bsdutils libc-bin libc6 libblkid1 libexpat1 libmount1 libsmartcols1 \
-         libsqlite3-0 libssl3t64 libuuid1 libzstd1 locales mount openssl tar util-linux \
-    && for package in libc6 libc-bin locales; do \
-         dpkg --compare-versions "$(dpkg-query -W -f='${Version}' "$package")" ge 2.39-0ubuntu8.13 || exit 1; \
-       done \
-    && rm -rf /var/lib/apt/lists/*
+FROM eclipse-temurin:21-jre-alpine@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+RUN apk upgrade --no-cache && apk add --no-cache curl
 WORKDIR /app
 COPY --from=build /workspace/build/libs/*.war /app/workshop-organizer.war
 USER 10001:10001
 EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=5s --start-period=60s --retries=5 \
+    CMD ["curl", "--fail", "--silent", "--head", "--output", "/dev/null", "http://127.0.0.1:8080/index.html"]
 ENTRYPOINT ["java", "-jar", "/app/workshop-organizer.war"]
