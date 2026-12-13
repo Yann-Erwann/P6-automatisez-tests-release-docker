@@ -19,13 +19,21 @@ Ce dépôt industrialise Olympic Participation Tracker (Angular et Nginx) et Wor
 | Déclencher le pipeline ou modifier le contrôle **Autoriser la publication** | [ci.yml](workflows/ci.yml) |
 | Valider le pipeline lui-même | [ci-validation.yml](workflows/ci-validation.yml) · [Configuration d’actionlint](actionlint.yaml) |
 | Exécuter les tests applicatifs et qualifier les images | [Tests et JUnit](workflows/reusable-tests.yml) · [Construction et recette](workflows/reusable-container.yml) · [Actions composites](actions/) |
-| Modifier un contrôle ou ses paramètres | [Analyses des sources](workflows/reusable-security.yml) · [DAST passif](workflows/reusable-dast.yml) · [Envoi des rapports](workflows/reusable-security-reports.yml) · [Surcharges Compose DAST et exception Trivy](config/) |
+| Modifier un contrôle ou ses paramètres | [Analyses des sources](workflows/reusable-security.yml) · [DAST passif](workflows/reusable-dast.yml) · [Envoi des rapports](workflows/reusable-security-reports.yml) · [Surcharges Compose DAST et configuration Trivy](config/) |
 | Livrer les candidates qualifiées | [Distribution par application](workflows/cd.yml) · [Publication GHCR, attestations et release](workflows/reusable-release.yml) |
 | Suivre ce qui a été livré | [Bilan de l’exécution](workflows/reusable-summary.yml) · [Réanalyse périodique des images publiées](workflows/security-scheduled.yml) |
 
 Les suites Angular et Spring Boot se trouvent dans `front/` et `back/`. Le lanceur commun les exécute et collecte leurs rapports JUnit. Les tests de la CI elle-même sont regroupés sous `tests/`. Les cas unitaires couvrent notamment les règles Trivy et le plugin de release. Les cas d’intégration exercent le lanceur, les conditions de publication et la transmission des candidates. Les jeux de données SARIF et les événements GitHub simulés ont chacun leur répertoire. [Lanceur commun](scripts/tests/run-tests.py) · [Tests unitaires](tests/unit/) · [Tests d’intégration](tests/integration/) · [Échantillons SARIF](tests/fixtures/) · [Événements](tests/events/)
 
 Le workflow `reusable-container.yml` appelle `reusable-build.yml` pour construire les candidates et vérifier leur démarrage. Il transmet ensuite les mêmes archives aux contrôles Trivy et ZAP. Après le contrôle obligatoire, la livraison appelle `reusable-release.yml` pour publier et signer les digests. Le workflow planifié vérifie les images du dernier push réussi sur la branche par défaut. Il retrouve le signataire dans le commit livré. [Construction des candidates](workflows/reusable-build.yml) · [Publication](workflows/reusable-release.yml) · [Sélection du signataire](scripts/security/publication-signer.sh)
+
+## Construire Workshop sur Alpine en CI
+
+Pour Workshop, [build-candidate.sh](scripts/build/build-candidate.sh) utilise le [Dockerfile de l’API](../docker/workshop/Dockerfile) avec les mêmes exclusions que Compose. Le premier étage compile le WAR avec le JDK Temurin 21. Le second le copie dans une JRE Temurin 21 Alpine identifiée par son empreinte. Il met à jour les paquets Alpine, installe `curl` pour la sonde HTTP et démarre Java sous `10001:10001`.
+
+Pour contrôler le résultat de la CI, ouvrir `spring-boot.trivy.json` dans l’artefact `image-spring-boot-…`. Le [job de qualification](workflows/reusable-container.yml) exige qu’Alpine et le paquet `curl` figurent dans le rapport de l’API. Le [scan](actions/scan-image/action.yml) vérifie aussi la présence des JAR dans le WAR. La recette HTTP doit créer et relire un atelier avec PostgreSQL. [Décision et limites](../adr/0003-qualifier-les-images-avant-publication.md#image-dexécution-workshop-en-ci)
+
+Après le chargement dans Docker, le build et la recette ZAP [contrôlent l’empreinte de configuration](scripts/build/check-loaded-image.sh). Si le moteur renvoie une autre empreinte dans `.Id`, le script lit la référence de configuration de l’unique image `linux/amd64` exportée par Docker. Une référence absente, ambiguë ou différente bloque le job.
 
 ## Synchroniser les versions dans la PR
 
@@ -89,6 +97,10 @@ Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. U
 
 ## Contrôles locaux
 
+Les appels internes utilisent [la syntaxe GitHub `$/`](https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/). Chaque action et workflow réutilisable est chargé au commit du workflow appelant. Les étapes de checkout restent nécessaires aux commandes qui lisent le dépôt. Utiliser un runner GitHub Actions 2.336.0 ou plus récent.
+
+Installer [kjanat/actionlint 1.17.1](https://github.com/kjanat/actionlint/releases/tag/v1.17.1) pour reproduire le contrôle des références internes. Le [script d’installation](actions/source-tool/action.yml) fixe l’empreinte de l’archive Linux et le [workflow de validation](workflows/ci-validation.yml) vérifie celle du modèle SARIF. Le [test des appels](tests/integration/delivery.bats) vérifie aussi la présence des fichiers ciblés.
+
 Exécuter les commandes depuis la racine du dépôt. Pour reproduire la CI, lancer zizmor dans une copie sans dépendances installées sous `.github/`. Sinon, le scanner peut aussi analyser les workflows contenus dans `node_modules/`. Dans le pipeline principal, **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)
 
 | Outil | Ce qu’il permet de vérifier dans ce projet |
@@ -101,7 +113,7 @@ Exécuter les commandes depuis la racine du dépôt. Pour reproduire la CI, lanc
 
 ```bash
 actionlint -shellcheck shellcheck .github/workflows/*.yml
-zizmor --config .github/config/zizmor.yml --offline --strict-collection --min-severity high .github
+zizmor --config .github/config/zizmor.yml --offline --strict-collection .github
 python3 -B -m unittest discover -s .github/tests/integration -v
 ```
 

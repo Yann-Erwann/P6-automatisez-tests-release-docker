@@ -54,11 +54,11 @@ jobs:
           fi
 
       - name: Préparer le constructeur OCI
-        uses: ./.github/actions/setup-docker
+        uses: $/.github/actions/setup-docker
 
       - name: Construire la candidate linux/amd64
         id: build
-        uses: ./.github/actions/build-candidate
+        uses: $/.github/actions/build-candidate
         with:
           component: ${{ inputs.app }}
           project-path: ${{ inputs.project-path }}
@@ -66,7 +66,7 @@ jobs:
       - name: Construire la candidate PostgreSQL linux/amd64
         id: postgres
         if: inputs.app == 'spring-boot'
-        uses: ./.github/actions/build-candidate
+        uses: $/.github/actions/build-candidate
         with:
           component: postgres
 
@@ -81,7 +81,7 @@ jobs:
           retention-days: 1
 
       - name: Vérifier les données servies par la candidate
-        uses: ./.github/actions/smoke-image
+        uses: $/.github/actions/smoke-image
         with:
           app: ${{ inputs.app }}
           project-path: ${{ inputs.project-path }}

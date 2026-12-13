@@ -161,7 +161,7 @@ Le premier build utilise Node 22 et le verrou npm. Nginx sert ensuite le contenu
 docker run --rm -p 127.0.0.1:8081:80 olympic-games:0.1.3
 ```
 
-Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Le [Compose Workshop](docker/workshop/docker-compose.yml) démarre cette image avec PostgreSQL. [Dockerfile Java](docker/workshop/Dockerfile)
+Le second build utilise le wrapper Gradle et un JDK 21 pour générer le WAR. L’image finale l’exécute avec une JRE 21 sur le port 8080 et nécessite une connexion PostgreSQL. Le [Compose Workshop](docker/workshop/docker-compose.yml) démarre cette image avec PostgreSQL. Le [Dockerfile Java](docker/workshop/Dockerfile) utilise Temurin 21 Alpine pour l’exécution locale et la [candidate de la CI](.github/README.md#construire-workshop-sur-alpine-en-ci).
 
 ### Inventorier et scanner les images
 
@@ -245,7 +245,7 @@ Les tests applicatifs, la validation de la CI et les analyses de sources démarr
 
 CodeQL et OSV bloquent à partir d’un score de sécurité de 7/10. Un avis OSV sans score, ou une règle de sécurité CodeQL sans score, demande une revue. Trivy bloque les secrets détectés et les configurations élevées ou critiques. Un diagnostic actionlint, une alerte zizmor élevée ou une alerte ZAP élevée bloque aussi la publication.
 
-Une exception temporaire couvre le bootstrap PostgreSQL jusqu’au 9 janvier 2027 à 00 h 00 UTC. Trivy signale toujours le démarrage initial privilégié dans le Dockerfile de la base. Pour accepter cette occurrence, la CI vérifie aussi que le serveur PostgreSQL tourne sous le compte non privilégié `postgres` sur la candidate et sur l’image relue depuis GHCR. [Justification, périmètre et échéance](adr/0005-controler-la-publication-des-images.md#exception-de-démarrage-de-postgresql)
+PostgreSQL démarre sous l’utilisateur `postgres` dès l’initialisation. Pour réutiliser un volume ou une sauvegarde physique, vérifier que les données appartiennent à cet utilisateur (UID et GID 70 sur cette image) et que le répertoire de données est en mode `0700` ou `0750`. L’entrée du conteneur ne répare plus les fichiers restaurés sous `root`. La recette vérifie le PID et les UID du serveur avant et après publication. [Décision de démarrage](adr/0005-controler-la-publication-des-images.md#exception-de-démarrage-de-postgresql)
 
 Le **Bilan CI** relie chaque contrôle à son job. Les colonnes de gravité des images proviennent des rapports de la tentative qui a fait le scan. Un tiret indique qu’aucun décompte exploitable n’est disponible. Les rapports détaillés sont dans les artefacts du run. Les résultats SARIF compatibles apparaissent dans **Security → Code scanning** lorsque l’événement permet leur envoi. [Politique de qualification](adr/0005-controler-la-publication-des-images.md)
 

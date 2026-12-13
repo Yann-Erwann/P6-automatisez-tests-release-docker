@@ -43,7 +43,7 @@ jobs:
 
       - name: Préparer Node.js et le cache npm
         if: matrix.app == 'angular'
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: '22'
           cache-dependency-path: ${{ matrix.path }}/package-lock.json
@@ -60,7 +60,7 @@ jobs:
 
       - name: Préparer le JDK et le cache Gradle
         if: matrix.app == 'spring-boot'
-        uses: ./.github/actions/setup-java
+        uses: $/.github/actions/setup-java
         with:
           project-path: ${{ matrix.path }}
 

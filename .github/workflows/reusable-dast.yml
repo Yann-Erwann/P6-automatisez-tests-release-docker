@@ -86,7 +86,7 @@ jobs:
             local config
             config=$(jq -er '.config.digest' "$layout/manifest")
             skopeo copy "oci:$layout" "docker-daemon:$name:p6-dast"
-            test "$(docker image inspect --format '{{.Id}}' "$name:p6-dast")" = "$config"
+            bash .github/scripts/build/check-loaded-image.sh "$name:p6-dast" "$config"
           }
 
           load_candidate "$IMAGE_NAME" "$DIGEST" candidate

@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: workshop-organizer-db-deployment
+  namespace: p6-workshop
 spec:
   replicas: 1
   strategy:
@@ -17,13 +18,20 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 70
-        runAsGroup: 70
+        runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
       containers:
       - name: workshop-organizer-db
-      # TODO: add postgres image
+        # TODO: select a PostgreSQL image supporting UID and GID 10001.
+        resources:
+          requests:
+            cpu: 100m
+            memory: 256Mi
+          limits:
+            cpu: "1"
+            memory: 512Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -54,5 +62,6 @@ spec:
         emptyDir: {}
       - name: data
         persistentVolumeClaim:
-          # Select a prepared claim. PGDATA must be owned by UID 70 with mode 0700 or 0750.
+          # Prepare a separate Kubernetes claim with PGDATA owned by 10001:10001
+          # and mode 0700 or 0750. Never reuse the Compose volume owned by UID 70.
           claimName: replace-with-existing-postgres-claim

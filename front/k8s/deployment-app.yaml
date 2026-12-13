@@ -2,6 +2,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: olympic-games-app-deployment
+  namespace: p6-olympic
 spec:
   replicas: 1
   selector:
@@ -15,17 +16,27 @@ spec:
       automountServiceAccountToken: false
       securityContext:
         runAsNonRoot: true
-        runAsUser: 101
-        runAsGroup: 101
+        runAsUser: 10001
+        runAsGroup: 10001
         seccompProfile:
           type: RuntimeDefault
-        # Nginx serves port 80 without granting a bind capability.
-        sysctls:
-        - name: net.ipv4.ip_unprivileged_port_start
-          value: "80"
       containers:
       - name: olympic-games-app
         # TODO: add the image of the application from the gitlab registry
+        # Keep the image configuration read-only and use an unprivileged port in this Pod.
+        command: ["/bin/sh", "-ec"]
+        args:
+        - |
+          sed -E 's/^[[:space:]]*listen[[:space:]]+80;/    listen 8080;/' /etc/nginx/nginx.conf > /tmp/nginx.conf
+          grep -Eq '^[[:space:]]*listen[[:space:]]+8080;' /tmp/nginx.conf
+          exec nginx -c /tmp/nginx.conf -g 'daemon off;'
+        resources:
+          requests:
+            cpu: 25m
+            memory: 32Mi
+          limits:
+            cpu: 250m
+            memory: 64Mi
         securityContext:
           allowPrivilegeEscalation: false
           readOnlyRootFilesystem: true
@@ -35,7 +46,8 @@ spec:
         - name: tmp
           mountPath: /tmp
         ports:
-        - containerPort: 80
+        - name: http
+          containerPort: 8080
       # TODO: define imagePullSecrets to use a docker-registry secret and authorize Kubenetes 
       volumes:
       - name: tmp

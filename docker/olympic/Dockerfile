@@ -45,5 +45,7 @@ COPY --from=build /workspace/dist/olympic-games-starter/browser/ /app/
 COPY --from=build /workspace/bundle-metadata/ /usr/share/olympic/bundle-metadata/
 USER nginx:nginx
 EXPOSE 80
+HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
+    CMD ["wget", "-q", "--spider", "http://127.0.0.1/index.html"]
 ENTRYPOINT ["nginx"]
 CMD ["-g", "daemon off;"]

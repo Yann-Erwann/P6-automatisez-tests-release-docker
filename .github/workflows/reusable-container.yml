@@ -25,7 +25,7 @@ permissions:
 jobs:
   build:
     name: Construction
-    uses: ./.github/workflows/reusable-build.yml
+    uses: $/.github/workflows/reusable-build.yml
     with:
       app: ${{ inputs.app }}
       project-path: ${{ inputs.project-path }}
@@ -89,7 +89,7 @@ jobs:
 
       - name: Produire le SBOM et examiner les vulnérabilités
         id: scan
-        uses: ./.github/actions/scan-image
+        uses: $/.github/actions/scan-image
         with:
           app: ${{ inputs.app }}
           layout: ${{ runner.temp }}/layout-${{ needs.build.outputs.image-name }}
@@ -97,6 +97,19 @@ jobs:
           postgres-digest: ${{ needs.build.outputs.postgres-digest }}
           digest: ${{ needs.build.outputs.digest }}
           reports: ${{ runner.temp }}/reports
+
+      - name: Vérifier les paquets Alpine de la candidate Workshop
+        id: alpine
+        if: inputs.app == 'spring-boot'
+        run: |
+          jq -e '
+            .Metadata.OS.Family == "alpine" and
+            any(.Results[]?; .Class == "os-pkgs" and .Type == "alpine" and
+              any(.Packages[]?; .Name == "curl"))
+          ' "$RUNNER_TEMP/reports/spring-boot.trivy.json" || {
+            echo "::error::La candidate Workshop doit contenir Alpine et curl pour la sonde HTTP."
+            exit 1
+          }
 
       - name: Joindre les preuves à cette exécution
         id: reports
@@ -136,7 +149,7 @@ jobs:
     if: ${{ !cancelled() && needs.build.outputs.artifact != '' }}
     permissions:
       contents: read
-    uses: ./.github/workflows/reusable-dast.yml
+    uses: $/.github/workflows/reusable-dast.yml
     with:
       app: ${{ inputs.app }}
       project-path: ${{ inputs.project-path }}

@@ -135,7 +135,7 @@ jobs:
           done
 
       - name: Vérifier l’image récupérée depuis GHCR
-        uses: ./.github/actions/smoke-image
+        uses: $/.github/actions/smoke-image
         with:
           app: ${{ inputs.app }}
           project-path: ${{ inputs.project-path }}
@@ -272,7 +272,7 @@ jobs:
           persist-credentials: false
 
       - name: Préparer Node.js et le cache du moteur de release
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: '26.15.0'
           cache-dependency-path: .github/scripts/release/package-lock.json

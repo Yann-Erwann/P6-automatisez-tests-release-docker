@@ -46,7 +46,7 @@ manifest=$(skopeo inspect --raw "oci:$layout" | sha256sum)
 digest="sha256:${manifest%% *}"
 config=$(jq -er '.config.digest' "$layout/blobs/sha256/${digest#sha256:}")
 skopeo copy "oci:$layout" "docker-daemon:$image:p6-ci"
-test "$(docker image inspect --format '{{.Id}}' "$image:p6-ci")" = "$config"
+bash .github/scripts/build/check-loaded-image.sh "$image:p6-ci" "$config"
 
 jq -n --arg app "$image" --arg version "$version" --arg sha "$GITHUB_SHA" --arg digest "$digest" \
   '{application:$app, version:$version, commit:$sha, platform:"linux/amd64", digest:$digest}' \

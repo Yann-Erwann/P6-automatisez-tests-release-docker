@@ -12,13 +12,13 @@ concurrency:
 jobs:
   validation:
     name: Validation CI
-    uses: ./.github/workflows/ci-validation.yml
+    uses: $/.github/workflows/ci-validation.yml
     permissions:
       contents: read
 
   test:
     name: Tests
-    uses: ./.github/workflows/reusable-tests.yml
+    uses: $/.github/workflows/reusable-tests.yml
     permissions:
       contents: read
     with:
@@ -28,7 +28,7 @@ jobs:
 
   sources:
     name: Sécurité des sources
-    uses: ./.github/workflows/reusable-security.yml
+    uses: $/.github/workflows/reusable-security.yml
     permissions:
       contents: read
       security-events: read
@@ -44,7 +44,7 @@ jobs:
         include: >-
           ${{ fromJSON(vars.CI_TEST_PROJECTS ||
           '[{"app":"angular","path":"front"},{"app":"spring-boot","path":"back"}]') }}
-    uses: ./.github/workflows/reusable-container.yml
+    uses: $/.github/workflows/reusable-container.yml
     permissions:
       contents: read
       actions: read
@@ -59,7 +59,7 @@ jobs:
     if: >-
       ${{ !cancelled() && github.actor != 'dependabot[bot]' &&
       (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-    uses: ./.github/workflows/reusable-security-reports.yml
+    uses: $/.github/workflows/reusable-security-reports.yml
     permissions:
       actions: read
       contents: read
@@ -103,7 +103,7 @@ jobs:
     name: Livraison
     needs: [gate, images]
     if: needs.gate.outputs.publish == 'true'
-    uses: ./.github/workflows/cd.yml
+    uses: $/.github/workflows/cd.yml
     permissions:
       contents: write
       packages: write
@@ -117,7 +117,7 @@ jobs:
     name: Bilan CI
     needs: [validation, test, images, gate, release]
     if: ${{ !cancelled() }}
-    uses: ./.github/workflows/reusable-summary.yml
+    uses: $/.github/workflows/reusable-summary.yml
     permissions:
       actions: read
     with:

@@ -28,6 +28,12 @@ La comparaison s’effectue sur le runner. Seul le catalogue public est téléch
 
 Les [tests de politique](../.github/tests/unit/kev.bats) couvrent le refus sur PostgreSQL, les alias OSV, les seuils existants et un catalogue incomplet. Le rejeu local des rapports du [push sur main du 12 décembre](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/49040015822) donne 40 CVE distinctes et aucune correspondance avec l’édition du 11 décembre. Le nouveau contrôle reste à confirmer sur GitHub en PR, sur un push puis lors de la surveillance.
 
+## Dépendances du lanceur de tests Angular
+
+Le 13 décembre 2026, Karma 6.4.4 et son ancien outil de nettoyage imposaient `glob` 7, concerné par [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g). Le dépôt utilise désormais `karma-maintained` 6.4.9 sous le nom npm `karma`. Ce fork emploie la nouvelle API de glob. Les remplacements de `glob` et de `minimatch` se limitent à ses dépendances. Les bibliothèques applicatives, les tests fournis et les données olympiques sont conservés.
+
+Le changement de mainteneur et la dépendance de développement `ua-parser-js` sous licence AGPL nécessitent une revue lors des mises à jour. La vérification locale couvre les signatures npm, les cinq tests Chromium, le build et l’absence de ces outils dans le bundle de production. OSV et npm audit ne signalent aucune vulnérabilité sur ce verrou.
+
 ## Faux positif Gitleaks dans le manifeste Kubernetes
 
 Le 10 décembre 2026, le responsable du dépôt a classé comme faux positif l’occurrence `kubernetes-secret-yaml` de `back/k8s/secret.yaml`, ligne 3. Dans le commit qui introduit ce manifeste, `data` contient une seule clé, `username`, dont la valeur décodée est le nom de compte `postgres`. Ce commit porte l’identifiant `00ebc3a` dans l’historique local et `85ca57ab` sur GitHub.
@@ -36,11 +42,17 @@ La décision couvre cette seule combinaison de commit, chemin, règle et ligne. 
 
 ## Exception de démarrage de PostgreSQL
 
-L’entrypoint officiel prépare les permissions du volume de données, puis démarre le serveur avec l’identité `postgres`. Lors de la recette, imposer cet utilisateur dès l’entrée a empêché la lecture d’un `PG_VERSION` restauré avec les droits `root:root 0600`. L’entrypoint a rétabli les droits et conservé les données témoins lors du redémarrage.
+Le 10 décembre 2026, une dérogation temporaire à `DS-0002` permettait à PostgreSQL de rétablir les permissions d’un fichier `PG_VERSION` restauré sous `root:root` en mode `0600`. Elle devait expirer le 9 janvier 2027. Le 13 décembre, l’équipe retire cette dérogation. [La politique Trivy](../.github/scripts/security/trivy-policy.py) bloque toutes les erreurs de configuration élevées et critiques. Le [Dockerfile PostgreSQL](../docker/workshop/postgres.Dockerfile) utilise `USER postgres` et reconstruit `gosu` avec `golang.org/x/sys` 0.44.0, version corrigée de [GO-2026-5024](https://pkg.go.dev/vuln/GO-2026-5024).
 
-Le responsable du dépôt a accepté la seule occurrence HIGH de `DS-0002` pour `docker/workshop/postgres.Dockerfile`, du 10 décembre 2026 au 9 janvier 2027 à 00 h 00 UTC, échéance exclue. Trivy conserve le constat dans ses rapports JSON et SARIF. Le bilan de politique compte les occurrences détectées, acceptées et bloquantes. La recette sur la candidate puis sur l’image relue depuis GHCR vérifie que le serveur PostgreSQL est le processus PID 1 et que ses UID correspondent au compte `postgres` non privilégié. Un échec interrompt la qualification ou la vérification de livraison. Un nouveau constat, une gravité critique ou l’expiration de l’exception rétablit le blocage applicable. Avant l’échéance, le mainteneur du dépôt refait la recette de restauration et décide si le bootstrap peut démarrer sans privilèges. [Exception lue par la CI](../.github/config/trivy/postgres-bootstrap.json)
+L’administrateur doit vérifier les propriétaires d’une sauvegarde physique avant de la remettre en service. En recette locale isolée, un atelier et sa notion ont été relus après remplacement sur le volume existant, puis après restauration logique sur un volume neuf. Le compte du serveur en PID 1 porte l’UID 70. Son répertoire de données appartient à `70:70` en mode `0700`. Aucun changement automatique de propriétaire n’est appliqué aux volumes.
 
-Les trois modèles Kubernetes des starters suivent la politique IaC commune. Leur validation utilise les contextes de sécurité et les montages attendus pour chaque conteneur. Ils restent des modèles de déploiement à renseigner. La cible utilisée dans les recettes du P6 est Docker Compose.
+## Modèles Kubernetes
+
+Les trois Deployments fixent les demandes et limites de CPU et de mémoire et utilisent l’identité `10001:10001`. Valider ces valeurs en charge avant emploi. Les images et les secrets restent à renseigner. Les recettes du P6 utilisent Docker Compose.
+
+Pour Olympic, exécuter `kubectl kustomize .` depuis la racine pour rendre ensemble le Deployment et le Service dans `p6-olympic`. Le [rendu Kustomize](../kustomization.yaml) conserve le port public 80 et cible le port nommé `http` du Pod. Nginx écoute sur 8080 sans modification du noyau. Appliquer le Service d’origine seul laisserait une cible incorrecte sur le port 80.
+
+Pour Workshop, placer les Services, le Secret et le volume persistant dans `p6-workshop`. Prévoir une image PostgreSQL compatible avec cette identité et un volume distinct dont le répertoire de données appartient à `10001:10001` en mode `0700` ou `0750`. Conserver le volume Compose sous son propriétaire `70:70`.
 
 ## Vérification
 
