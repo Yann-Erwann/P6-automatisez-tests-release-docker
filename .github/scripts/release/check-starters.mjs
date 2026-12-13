@@ -8,7 +8,11 @@ const references = {
   sha1: 'f1e87304f0544099043eee6318c69cc40c7ad1aa',
   sha256: '05875b22f88c018c4b9b89c2441611d2895793dd9f30bdb82fa321e6569967e7'
 };
-// Only the approved documentation revisions may differ from the protected Git reference.
+// Hash the approved npm files with only the application versions normalized.
+const npmHashes = {
+  'front/package.json': '199b7c9798429ec94e638ae62dd9be3c9dc8aa497d870da50a087c09c1c5bc93',
+  'front/package-lock.json': '3c86e72f5f335cbd8455e38b93f5a74c8dbfd9d4b79c86f6bb411cdf9b615a4d'
+};
 const readmes = {
   'front/README.md': '2cc701d0b8f6060c42d4f7a17a7e70f3a37bd22d3e7e9250f0ab59d1722f09c4',
   'back/README.md': '3c9306e38c9ade1fcf0df4b2ae42e7d0ae2c8feecb717b3f35e793098b128a82'
@@ -41,6 +45,15 @@ function checkStarters() {
   };
   for (const [app, paths] of Object.entries(manifestPaths)) {
     for (const file of paths) {
+      if (Object.hasOwn(npmHashes, file)) {
+        const actual = staged(file).toString();
+        const normalized = withVersion(file, actual, '0.0.0');
+        if (withVersion(file, actual, versions[app]) !== actual ||
+            createHash('sha256').update(normalized).digest('hex') !== npmHashes[file]) {
+          throw new Error(`Écart hors version dans ${file}.`);
+        }
+        continue;
+      }
       const expected = withVersion(file, gitBlob(reference, file).toString(), versions[app]);
       if (!staged(file).equals(Buffer.from(expected))) throw new Error(`Écart hors version dans ${file}.`);
     }

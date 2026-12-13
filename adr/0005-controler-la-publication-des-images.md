@@ -28,6 +28,12 @@ La comparaison s’effectue sur le runner. Seul le catalogue public est téléch
 
 Les [tests de politique](../.github/tests/unit/kev.bats) couvrent le refus sur PostgreSQL, les alias OSV, les seuils existants et un catalogue incomplet. Le rejeu local des rapports du [push sur main du 12 décembre](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/49040015822) donne 40 CVE distinctes et aucune correspondance avec l’édition du 11 décembre. Le nouveau contrôle reste à confirmer sur GitHub en PR, sur un push puis lors de la surveillance.
 
+## Dépendances du lanceur de tests Angular
+
+Le 13 décembre 2026, Karma 6.4.4 et son ancien outil de nettoyage imposaient `glob` 7, concerné par [GHSA-c6wh-w8c3-cv3g](https://github.com/advisories/GHSA-c6wh-w8c3-cv3g). Le dépôt utilise désormais `karma-maintained` 6.4.9 sous le nom npm `karma`. Ce fork emploie la nouvelle API de glob. Les remplacements de `glob` et de `minimatch` se limitent à ses dépendances. Les bibliothèques applicatives, les tests fournis et les données olympiques sont conservés.
+
+Le changement de mainteneur et la dépendance de développement `ua-parser-js` sous licence AGPL nécessitent une revue lors des mises à jour. La vérification locale couvre les signatures npm, les cinq tests Chromium, le build et l’absence de ces outils dans le bundle de production. OSV et npm audit ne signalent aucune vulnérabilité sur ce verrou.
+
 ## Faux positif Gitleaks dans le manifeste Kubernetes
 
 Le 10 décembre 2026, le responsable du dépôt a classé comme faux positif l’occurrence `kubernetes-secret-yaml` de `back/k8s/secret.yaml`, ligne 3. Dans le commit qui introduit ce manifeste, `data` contient une seule clé, `username`, dont la valeur décodée est le nom de compte `postgres`. Ce commit porte l’identifiant `00ebc3a` dans l’historique local et `85ca57ab` sur GitHub.
