@@ -89,6 +89,10 @@ Le job **Gitleaks** analyse l’historique accessible depuis le commit testé. U
 
 ## Contrôles locaux
 
+Les appels internes utilisent [la syntaxe GitHub `$/`](https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/). Chaque action et workflow réutilisable est chargé au commit du workflow appelant. Les étapes de checkout restent nécessaires aux commandes qui lisent le dépôt. Utiliser un runner GitHub Actions 2.336.0 ou plus récent.
+
+Installer [kjanat/actionlint 1.17.1](https://github.com/kjanat/actionlint/releases/tag/v1.17.1) pour reproduire le contrôle des références internes. Le [script d’installation](actions/source-tool/action.yml) fixe l’empreinte de l’archive Linux et le [workflow de validation](workflows/ci-validation.yml) vérifie celle du modèle SARIF. Le [test des appels](tests/integration/delivery.bats) vérifie aussi la présence des fichiers ciblés.
+
 Exécuter les commandes depuis la racine du dépôt. Pour reproduire la CI, lancer zizmor dans une copie sans dépendances installées sous `.github/`. Sinon, le scanner peut aussi analyser les workflows contenus dans `node_modules/`. Dans le pipeline principal, **Validation CI** regroupe les contrôles du YAML, du shell, des règles de publication et de l’outillage. Sa conclusion contribue au verdict **Autoriser la publication**. [Dépendances du contrôle obligatoire](workflows/ci.yml)
 
 | Outil | Ce qu’il permet de vérifier dans ce projet |
@@ -101,7 +105,7 @@ Exécuter les commandes depuis la racine du dépôt. Pour reproduire la CI, lanc
 
 ```bash
 actionlint -shellcheck shellcheck .github/workflows/*.yml
-zizmor --config .github/config/zizmor.yml --offline --strict-collection --min-severity high .github
+zizmor --config .github/config/zizmor.yml --offline --strict-collection .github
 python3 -B -m unittest discover -s .github/tests/integration -v
 ```
 

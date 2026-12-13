@@ -16,6 +16,12 @@ Chaque PR dispose d’un groupe de concurrence. Une nouvelle révision annule l�
 
 Le [bilan réutilisable](../.github/workflows/reusable-summary.yml) reçoit les compteurs JUnit et les conclusions des jobs. Il lit les artefacts et les statuts avec la permission `actions: read`, y compris quand une qualification échoue.
 
+## Références internes au commit de la CI
+
+Le 13 décembre 2026, pour CI-002 et PROD-001, les 37 appels internes adoptent la [syntaxe GitHub `$/`](https://github.blog/changelog/2026-07-30-reference-same-repository-actions-with-self-repository-syntax/). Un chemin relatif au répertoire de travail pouvait charger une action modifiée depuis le checkout. La résolution par GitHub rattache ces fichiers au commit exécuté.
+
+[rhysd/actionlint 1.7.12](https://github.com/rhysd/actionlint/issues/711) refuse ces appels. La CI utilise [kjanat/actionlint 1.17.1](https://github.com/kjanat/actionlint/releases/tag/v1.17.1), qui les analyse directement. Ce choix change le mainteneur de l’outil. Vérifier les empreintes de l’archive et du modèle SARIF à chaque mise à jour. Tout diagnostic actionlint reste bloquant.
+
 ## Vérification
 
 Le 10 décembre 2026, les cinq tests Angular et les deux tests Spring Boot ont réussi sur la PR nº 3 et sur le commit fusionné `e0c1c5f`. Le job **Bilan CI** reprend leurs compteurs JUnit par application. [Exécution de la PR](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/48540544308) · [Bilan sur main](https://github.com/Yann-Erwann/P6-automatisez-tests-release-docker/actions/runs/48541470963/job/149137810149)

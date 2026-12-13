@@ -19,7 +19,7 @@ jobs:
           persist-credentials: false
 
       - name: Installer actionlint
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: actionlint
 
@@ -29,8 +29,8 @@ jobs:
           shellcheck --version
           template="$RUNNER_TEMP/actionlint-template"
           curl --fail --silent --show-error --location --retry 3 -o "$template" \
-            https://raw.githubusercontent.com/rhysd/actionlint/914e7df21a07ef503a81201c76d2b11c789d3fca/testdata/format/sarif_template.txt
-          printf '%s  %s\n' b8178348e477f671c17fa80f4fd534ac29143cc54ad6a45a74fea3b68b308d78 "$template" | sha256sum --check
+            https://raw.githubusercontent.com/kjanat/actionlint/220b76cfa568e00ed8b3c476898f849a722b88e2/sarif_template.txt
+          printf '%s  %s\n' dc314823bf9ce615ddf3c139d122ca986edfad4de56d2635b1b8862b0e715af1 "$template" | sha256sum --check
           status=0
           "$RUNNER_TEMP/source-tools/actionlint" -shellcheck shellcheck -no-color -format "$(cat "$template")" > "$RUNNER_TEMP/reports/actionlint.sarif" || status=$?
           [[ "$status" == 0 || "$status" == 1 ]]
@@ -38,7 +38,7 @@ jobs:
             "$RUNNER_TEMP/reports/actionlint.sarif" > /dev/null
 
       - name: Appliquer la politique actionlint (tous les diagnostics)
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: all
 
@@ -58,7 +58,7 @@ jobs:
       - *checkout
 
       - name: Installer zizmor
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: zizmor
 
@@ -70,7 +70,7 @@ jobs:
             > "$RUNNER_TEMP/reports/zizmor.sarif"
 
       - name: Appliquer la politique zizmor (sévérité élevée)
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: high-level
 
@@ -185,7 +185,7 @@ jobs:
           persist-credentials: false
 
       - name: Préparer Node.js et le cache npm
-        uses: ./.github/actions/setup-node
+        uses: $/.github/actions/setup-node
         with:
           node-version: '26.15.0'
           cache-dependency-path: .github/scripts/release/package-lock.json

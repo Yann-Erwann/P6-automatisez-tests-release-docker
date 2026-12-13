@@ -85,7 +85,7 @@ jobs:
 
       - name: Réanalyser les images par digest avec les bases actuelles
         id: scan
-        uses: ./.github/actions/scan-image
+        uses: $/.github/actions/scan-image
         with:
           app: ${{ matrix.app }}
           layout: ${{ runner.temp }}/application

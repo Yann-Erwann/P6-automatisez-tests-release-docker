@@ -1,3 +1,18 @@
+@test "les appels internes chargent une action ou un workflow existant au même commit" {
+  cd "$BATS_TEST_DIRNAME/../../.." || return 1
+  local references ref path
+  references=$(yq -Nr 'explode(.) | .. | select(tag == "!!map" and has("uses")) | .uses' \
+    .github/workflows/*.yml .github/actions/*/action.yml)
+  while IFS= read -r ref; do
+    path=${ref:2}
+    case "$ref" in
+      '$/.github/workflows/'*) [ -f "$path" ] ;;
+      '$/.github/actions/'*) [ -f "$path/action.yml" ] || [ -f "$path/action.yaml" ] ;;
+      './'*|'$/'*) echo "Référence interne inattendue $ref" >&2; return 1 ;;
+    esac
+  done <<< "$references"
+}
+
 @test "la CD transmet au signataire chaque candidate qualifiée pour une ou deux applications" {
   local workflows="$BATS_TEST_DIRNAME/../../workflows"
   yq -o=json 'explode(.) | .jobs.release' "$workflows/ci.yml" > "$BATS_TEST_TMPDIR/caller.json"
@@ -21,9 +36,9 @@ function evaluate(expression, contexts) {
 }
 
 assert.deepEqual(Object.keys(cd.on), ['workflow_call']);
-assert.equal(caller.uses, './.github/workflows/cd.yml');
+assert.equal(caller.uses, '$/.github/workflows/cd.yml');
 assert.deepEqual(caller.needs, ['gate', 'images']);
-assert.equal(delivery.uses, './.github/workflows/reusable-release.yml');
+assert.equal(delivery.uses, '$/.github/workflows/reusable-release.yml');
 assert.equal(delivery.strategy['fail-fast'], false);
 
 const olympic = {app: 'angular', path: 'front'};

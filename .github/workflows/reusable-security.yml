@@ -48,7 +48,7 @@ jobs:
 
       - name: Installer le JDK 21 pour Workshop
         if: matrix.app == 'spring-boot'
-        uses: ./.github/actions/setup-java
+        uses: $/.github/actions/setup-java
         with: &java
           project-path: ${{ matrix.path }}
 
@@ -94,7 +94,7 @@ jobs:
           category: source-codeql-${{ matrix.app }}
 
       - name: Appliquer la politique CodeQL (CVSS ≥ 7)
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: codeql-score
 
@@ -119,13 +119,13 @@ jobs:
       - *checkout
 
       - name: Installer OSV-Scanner
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: osv-scanner
 
       - name: Installer le JDK 21 pour Workshop
         if: matrix.app == 'spring-boot'
-        uses: ./.github/actions/setup-java
+        uses: $/.github/actions/setup-java
         with: *java
 
       - name: Vérifier le verrou npm
@@ -169,7 +169,7 @@ jobs:
           cp gradle.lockfile "$RUNNER_TEMP/reports/gradle.lockfile"
 
       - name: Analyser le verrou de l’application avec OSV-Scanner
-        uses: ./.github/actions/scan-lockfile
+        uses: $/.github/actions/scan-lockfile
         with:
           lockfile: >-
             ${{ matrix.app == 'angular' && format('{0}/package-lock.json', matrix.path)
@@ -177,7 +177,7 @@ jobs:
           gradle-manifest: ${{ matrix.app == 'spring-boot' && format('{0}/build.gradle', matrix.path) || '' }}
 
       - name: Appliquer la politique OSV (CVSS ≥ 7)
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: osv-score
 
@@ -197,7 +197,7 @@ jobs:
       - *checkout
 
       - name: Installer OSV-Scanner
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: osv-scanner
 
@@ -216,12 +216,12 @@ jobs:
           ' package-lock.json > /dev/null
 
       - name: Analyser le verrou de la release avec OSV-Scanner
-        uses: ./.github/actions/scan-lockfile
+        uses: $/.github/actions/scan-lockfile
         with:
           lockfile: .github/scripts/release/package-lock.json
 
       - name: Appliquer la politique OSV (CVSS ≥ 7)
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: osv-score
 
@@ -245,7 +245,7 @@ jobs:
           persist-credentials: false
 
       - name: Installer Gitleaks
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: gitleaks
 
@@ -253,7 +253,7 @@ jobs:
         run: bash .github/scripts/security/scan-git-secrets.sh
 
       - name: Refuser la publication en présence de secrets
-        uses: ./.github/actions/source-policy
+        uses: $/.github/actions/source-policy
         with:
           policy: all
 
@@ -277,7 +277,7 @@ jobs:
       - *checkout
 
       - name: Installer Trivy
-        uses: ./.github/actions/source-tool
+        uses: $/.github/actions/source-tool
         with:
           tool: trivy
 
